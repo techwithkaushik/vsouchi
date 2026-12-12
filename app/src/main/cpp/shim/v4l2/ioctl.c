@@ -529,6 +529,9 @@ static int handle_vidioc_reqbufs(const V4l2IoctlContext *ctx) {
     int fd = ctx->fd;
 
     if (req->type != V4L2_BUF_TYPE_VIDEO_CAPTURE || req->memory != V4L2_MEMORY_MMAP) {
+        fprintf(stderr, "[vSouchi/v4l2] REQBUFS rejected type=%u memory=%u count=%u (expected type=%u memory=%u)\\n",
+                req->type, req->memory, req->count,
+                V4L2_BUF_TYPE_VIDEO_CAPTURE, V4L2_MEMORY_MMAP);
         errno = EINVAL;
         return -1;
     }
@@ -651,7 +654,11 @@ static int handle_vidioc_create_bufs(const V4l2IoctlContext *ctx) {
     struct v4l2_create_buffers *create =
         (struct v4l2_create_buffers *)ctx->arg;
 
+    fprintf(stderr, "[vSouchi/v4l2] CREATE_BUFS index=%u count=%u memory=%u format.type=%u flags=0x%x\\n",
+            create->index, create->count, create->memory,
+            create->format.type, create->flags);
     if (create->index != 0 || create->count == 0) {
+        fprintf(stderr, "[vSouchi/v4l2] CREATE_BUFS rejected: unsupported index/count\\n");
         errno = EINVAL;
         return -1;
     }
