@@ -51,7 +51,84 @@
 #endif
 
 #define MAX_EVENTS_PER_FD 16
+
 #define MAX_SUBS_PER_FD 16
+
+/*
+ * 32-bit time_t V4L2 buffer ABI used by 32-bit userspace on time64
+ * libc builds. Linux assigns distinct ioctl numbers because the
+ * embedded timeval is 8 bytes here instead of the native time64 layout.
+ */
+struct v4l2_buffer_time32 {
+    uint32_t index;
+    uint32_t type;
+    uint32_t bytesused;
+    uint32_t flags;
+    uint32_t field;
+    struct {
+        int32_t tv_sec;
+        int32_t tv_usec;
+    } timestamp;
+    struct v4l2_timecode timecode;
+    uint32_t sequence;
+    uint32_t memory;
+    union {
+        uint32_t offset;
+        uint32_t userptr;
+        int32_t fd;
+    } m;
+    uint32_t length;
+    uint32_t reserved2;
+    union {
+        int32_t request_fd;
+        uint32_t reserved;
+    };
+};
+
+#define V4L2_SHIM_QUERYBUF_TIME32 _IOWR('V', 9, struct v4l2_buffer_time32)
+#define V4L2_SHIM_QBUF_TIME32     _IOWR('V', 15, struct v4l2_buffer_time32)
+#define V4L2_SHIM_DQBUF_TIME32    _IOWR('V', 17, struct v4l2_buffer_time32)
+
+_Static_assert(sizeof(struct v4l2_buffer_time32) == 68,
+               "Unexpected V4L2 time32 buffer ABI size");
+
+static void v4l2_buffer_from_time32(struct v4l2_buffer *dst,
+                                    const struct v4l2_buffer_time32 *src) {
+    memset(dst, 0, sizeof(*dst));
+    dst->index = src->index;
+    dst->type = src->type;
+    dst->bytesused = src->bytesused;
+    dst->flags = src->flags;
+    dst->field = src->field;
+    dst->timestamp.tv_sec = src->timestamp.tv_sec;
+    dst->timestamp.tv_usec = src->timestamp.tv_usec;
+    dst->timecode = src->timecode;
+    dst->sequence = src->sequence;
+    dst->memory = src->memory;
+    dst->m.offset = src->m.offset;
+    dst->length = src->length;
+    dst->reserved2 = src->reserved2;
+    dst->request_fd = src->request_fd;
+}
+
+static void v4l2_buffer_to_time32(struct v4l2_buffer_time32 *dst,
+                                  const struct v4l2_buffer *src) {
+    memset(dst, 0, sizeof(*dst));
+    dst->index = src->index;
+    dst->type = src->type;
+    dst->bytesused = src->bytesused;
+    dst->flags = src->flags;
+    dst->field = src->field;
+    dst->timestamp.tv_sec = (int32_t)src->timestamp.tv_sec;
+    dst->timestamp.tv_usec = (int32_t)src->timestamp.tv_usec;
+    dst->timecode = src->timecode;
+    dst->sequence = src->sequence;
+    dst->memory = src->memory;
+    dst->m.offset = (uint32_t)src->m.offset;
+    dst->length = src->length;
+    dst->reserved2 = src->reserved2;
+    dst->request_fd = src->request_fd;
+}
 
 #define CHECK_ARG(arg) do { if (!(arg)) { errno = EFAULT; return -1; } } while (0)
 
@@ -1001,6 +1078,49 @@ static int shim_v4l2_handle_ioctl_with_handle(int fd, ShimHandle *h, int request
         .request = req_clean,
         .arg = arg,
     };
+
+    /*
+     * v4l2-ctl and other 32-bit clients may use the legacy time32 ioctl
+     * numbers while this shim is compiled with a time64 timeval. Translate
+     * through a native buffer rather than casting the smaller userspace
+     * structure to struct v4l2_buffer (which would read/write past it).
+     */
+    uint32_t native_request = 0;
+    if (req_clean == (uint32_t)V4L2_SHIM_QUERYBUF_TIME32) {
+        native_request = (uint32_t)VIDIOC_QUERYBUF;
+    } else if (req_clean == (uint32_t)V4L2_SHIM_QBUF_TIME32) {
+        native_request = (uint32_t)VIDIOC_QBUF;
+    } else if (req_clean == (uint32_t)V4L2_SHIM_DQBUF_TIME32) {
+        native_request = (uint32_t)VIDIOC_DQBUF;
+    }
+
+    if (native_request != 0) {
+        if (!arg) {
+            errno = EFAULT;
+            return -1;
+        }
+
+        struct v4l2_buffer_time32 compat_buf;
+        struct v4l2_buffer native_buf;
+        memcpy(&compat_buf, arg, sizeof(compat_buf));
+        v4l2_buffer_from_time32(&native_buf, &compat_buf);
+
+        ctx.request = native_request;
+        ctx.arg = &native_buf;
+        for (size_t i = 0; i < sizeof(kIoctlHandlers) / sizeof(kIoctlHandlers[0]); i++) {
+            if (kIoctlHandlers[i].request == native_request) {
+                int result = kIoctlHandlers[i].handler(&ctx);
+                if (result == 0) {
+                    v4l2_buffer_to_time32(&compat_buf, &native_buf);
+                    memcpy(arg, &compat_buf, sizeof(compat_buf));
+                }
+                return result;
+            }
+        }
+
+        errno = ENOTTY;
+        return -1;
+    }
 
     for (size_t i = 0; i < sizeof(kIoctlHandlers) / sizeof(kIoctlHandlers[0]); i++) {
         if (kIoctlHandlers[i].request == req_clean) {
