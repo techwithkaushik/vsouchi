@@ -214,7 +214,7 @@ int stat(const char *pathname, struct stat *statbuf) {
  * symbol definitions. Calls through stat64/lstat64/fstat64/fstatat64 resolve
  * to the regular wrappers on this ABI.
  */
-#if !defined(__ANDROID__) || defined(__LP64__)
+#if defined(__LP64__)
 int stat64(const char *pathname, struct stat64 *statbuf) {
     init_pointers();
     for (int i = 0; i < g_subsystem_count; i++) {
@@ -240,7 +240,7 @@ int lstat(const char *pathname, struct stat *statbuf) {
     return real_lstat ? real_lstat(pathname, statbuf) : -1;
 }
 
-#if !defined(__ANDROID__) || defined(__LP64__)
+#if defined(__LP64__)
 int lstat64(const char *pathname, struct stat64 *statbuf) {
     init_pointers();
     for (int i = 0; i < g_subsystem_count; i++) {
@@ -268,7 +268,7 @@ int fstat(int fd, struct stat *statbuf) {
     return real_fstat ? real_fstat(fd, statbuf) : -1;
 }
 
-#if !defined(__ANDROID__) || defined(__LP64__)
+#if defined(__LP64__)
 int fstat64(int fd, struct stat64 *statbuf) {
     init_pointers();
     ShimHandle *h = shim_get_handle(fd);
@@ -296,7 +296,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     return real_fstatat ? real_fstatat(dirfd, pathname, statbuf, flags) : -1;
 }
 
-#if !defined(__ANDROID__) || defined(__LP64__)
+#if defined(__LP64__)
 int fstatat64(int dirfd, const char *pathname, struct stat64 *statbuf, int flags) {
     init_pointers();
     for (int i = 0; i < g_subsystem_count; i++) {
@@ -337,6 +337,7 @@ int open(const char *pathname, int flags, ...) {
     return real_open ? real_open(pathname, flags, mode) : -1;
 }
 
+#if defined(__LP64__)
 int open64(const char *pathname, int flags, ...) {
     init_pointers();
     mode_t mode = 0;
@@ -350,6 +351,7 @@ int open64(const char *pathname, int flags, ...) {
     }
     return real_open64 ? real_open64(pathname, flags, mode) : -1;
 }
+#endif
 
 int openat(int dirfd, const char *pathname, int flags, ...) {
     init_pointers();
@@ -365,6 +367,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     return real_openat ? real_openat(dirfd, pathname, flags, mode) : -1;
 }
 
+#if defined(__LP64__)
 int openat64(int dirfd, const char *pathname, int flags, ...) {
     init_pointers();
     mode_t mode = 0;
@@ -378,6 +381,7 @@ int openat64(int dirfd, const char *pathname, int flags, ...) {
     }
     return real_openat64 ? real_openat64(dirfd, pathname, flags, mode) : -1;
 }
+#endif
 
 /* Sysfs topology and standard I/O interceptors */
 ssize_t readlink(const char *pathname, char *buf, size_t bufsiz) {
@@ -413,6 +417,7 @@ FILE *fopen(const char *pathname, const char *mode) {
     return real_fopen ? real_fopen(pathname, mode) : NULL;
 }
 
+#if defined(__LP64__)
 FILE *fopen64(const char *pathname, const char *mode) {
     init_pointers();
     if (!shim_any_subsystem_is_path(pathname)) return real_fopen64 ? real_fopen64(pathname, mode) : NULL;
@@ -420,6 +425,7 @@ FILE *fopen64(const char *pathname, const char *mode) {
     if (fd >= 0) return fdopen(fd, mode);
     return real_fopen64 ? real_fopen64(pathname, mode) : NULL;
 }
+#endif
 
 int close(int fd) {
     init_pointers();
@@ -510,6 +516,7 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
     return real_mmap ? real_mmap(addr, length, prot, flags, fd, offset) : MAP_FAILED;
 }
 
+#if defined(__LP64__)
 void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t offset) {
     init_pointers();
     ShimHandle *h = shim_get_handle(fd);
@@ -528,6 +535,7 @@ void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t off
     if (real_mmap64) return real_mmap64(addr, length, prot, flags, fd, offset);
     return real_mmap ? real_mmap(addr, length, prot, flags, fd, (off_t)offset) : MAP_FAILED;
 }
+#endif
 
 int ioctl(int fd, ioctl_req_t request, ...) {
     init_pointers();
