@@ -95,6 +95,19 @@ public class CameraEngine {
         sessionController.setTemplateType(template);
 
         if (needsNewReader) {
+            /*
+             * Tear down the old Camera2 session before releasing its Surface.
+             * Releasing an ImageReader while a repeating request still targets
+             * its Surface can leave the camera device in an error/stalled state.
+             */
+            if (captureSession != null) {
+                try {
+                    captureSession.stopRepeating();
+                    captureSession.abortCaptures();
+                    captureSession.close();
+                } catch (Exception ignored) {}
+                captureSession = null;
+            }
             bridge.nativeDestroyImageReader();
             activeSurface = bridge.nativeCreateImageReader(width, height, format, 4);
 
@@ -110,14 +123,6 @@ public class CameraEngine {
             activeFormat = format;
 
             if (cameraDevice != null) {
-                if (captureSession != null) {
-                    try {
-                        captureSession.stopRepeating();
-                        captureSession.abortCaptures();
-                        captureSession.close();
-                    } catch (Exception ignored) {}
-                    captureSession = null;
-                }
                 createSession();
             }
 
@@ -168,13 +173,21 @@ public class CameraEngine {
                     @Override public void onDisconnected(CameraDevice c) {
                         synchronized (CameraEngine.this) {
                             isCameraBooting = false;
-                            c.close(); cameraDevice = null;
+                            isStreaming = false;
+                            captureSession = null;
+                            c.close();
+                            if (cameraDevice == c) cameraDevice = null;
+                            Logger.e(TAG, "Camera disconnected during streaming", null);
                         }
                     }
                     @Override public void onError(CameraDevice c, int e) {
                         synchronized (CameraEngine.this) {
                             isCameraBooting = false;
-                            c.close(); cameraDevice = null;
+                            isStreaming = false;
+                            captureSession = null;
+                            c.close();
+                            if (cameraDevice == c) cameraDevice = null;
+                            Logger.e(TAG, "Camera2 device error: " + e, null);
                         }
                     }
                 }, backgroundHandler);
@@ -204,7 +217,12 @@ public class CameraEngine {
                     }
                 }
                 @Override public void onConfigureFailed(CameraCaptureSession s) {
-                    Logger.e(TAG, "Hardware REJECTED the session!", null);
+                    synchronized (CameraEngine.this) {
+                        if (captureSession == s) captureSession = null;
+                        isStreaming = false;
+                    }
+                    s.close();
+                    Logger.e(TAG, "Hardware REJECTED the capture session!", null);
                 }
             }, backgroundHandler);
         } catch (Exception e) {
