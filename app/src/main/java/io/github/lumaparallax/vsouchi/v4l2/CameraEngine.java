@@ -226,6 +226,7 @@ public class CameraEngine {
                 }
             }, backgroundHandler);
         } catch (Exception e) {
+            isStreaming = false;
             Logger.e(TAG, "Session creation failed", e);
         }
     }
