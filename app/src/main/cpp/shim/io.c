@@ -490,6 +490,32 @@ int dup2(int oldfd, int newfd) {
     return res;
 }
 
+/*
+ * Replace the kernel object behind a virtual V4L2 descriptor while retaining
+ * its shim identity. REQBUFS installs an eventfd at the same numeric fd; the
+ * descriptor must continue routing ioctls through the original ShimHandle.
+ */
+int shim_adopt_eventfd(int fd, int event_fd, ShimHandle *h) {
+    if (fd < 0 || fd >= MAX_SHIM_FDS || event_fd < 0 || !h) {
+        errno = EBADF;
+        return -1;
+    }
+    if (!real_dup2 || real_dup2(event_fd, fd) < 0) return -1;
+
+    ShimHandle *replaced = NULL;
+    pthread_mutex_lock(&g_handles_mutex);
+    if (g_vsouchi_handles[fd] != h) {
+        replaced = g_vsouchi_handles[fd];
+        h->refcount++;
+        g_vsouchi_handles[fd] = h;
+        g_vsouchi_fds[fd] = 1;
+    }
+    pthread_mutex_unlock(&g_handles_mutex);
+
+    if (replaced) shim_put_handle(replaced);
+    return 0;
+}
+
 int dup3(int oldfd, int newfd, int flags) {
     init_pointers();
     if (oldfd == newfd) { errno = EINVAL; return -1; }
