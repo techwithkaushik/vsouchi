@@ -629,8 +629,17 @@ long syscall(long number, ...) {
     else if (number == SYS_mmap2) {
         int fd = (int)a5;
         if (fd >= 0 && fd < 1024 && g_vsouchi_fds[fd]) {
-            return (long)mmap64((void *)a1, (size_t)a2, (int)a3, (int)a4,
-                                fd, (off64_t)a6 * 4096);
+            /*
+             * Route mmap2 through the shim's mmap() interceptor. Calling
+             * libc mmap64() here bypasses our V4L2 memfd translation on
+             * 32-bit Android, causing the eventfd-backed virtual fd to be
+             * passed to the kernel and mmap2() to fail with ENODEV.
+             *
+             * V4L2 buffer offsets are small (slot-based offsets), so the
+             * byte offset fits the 32-bit off_t used by this ABI.
+             */
+            return (long)mmap((void *)a1, (size_t)a2, (int)a3, (int)a4,
+                              fd, (off_t)((off64_t)a6 * 4096));
         }
     }
 #endif
