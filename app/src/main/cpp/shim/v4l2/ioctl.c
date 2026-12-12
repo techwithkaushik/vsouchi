@@ -611,8 +611,14 @@ static int handle_vidioc_reqbufs(const V4l2IoctlContext *ctx) {
         }
         int ev_fd = recv_single_fd(h->broker_fd);
         if (ev_fd >= 0) {
-            if (real_dup2) real_dup2(ev_fd, fd);
-            else dup2(ev_fd, fd);
+            if (shim_adopt_eventfd(fd, ev_fd, h) < 0) {
+                int saved_errno = errno;
+                if (real_close) real_close(ev_fd);
+                else close(ev_fd);
+                pthread_mutex_unlock(&h->lock);
+                errno = saved_errno;
+                return -1;
+            }
 
             /* Enforce the descriptor's true open flags on the adopted eventfd */
             int cur_flags = fcntl(fd, F_GETFL);
