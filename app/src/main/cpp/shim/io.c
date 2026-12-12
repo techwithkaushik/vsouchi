@@ -208,6 +208,13 @@ int stat(const char *pathname, struct stat *statbuf) {
     return real_stat ? real_stat(pathname, statbuf) : -1;
 }
 
+/*
+ * 32-bit Android's Bionic redirects the large-file stat interfaces to the
+ * regular stat symbols. Defining both wrappers therefore creates duplicate
+ * symbol definitions. Calls through stat64/lstat64/fstat64/fstatat64 resolve
+ * to the regular wrappers on this ABI.
+ */
+#if !defined(__ANDROID__) || defined(__LP64__)
 int stat64(const char *pathname, struct stat64 *statbuf) {
     init_pointers();
     for (int i = 0; i < g_subsystem_count; i++) {
@@ -219,6 +226,7 @@ int stat64(const char *pathname, struct stat64 *statbuf) {
     }
     return real_stat64 ? real_stat64(pathname, statbuf) : -1;
 }
+#endif
 
 int lstat(const char *pathname, struct stat *statbuf) {
     init_pointers();
@@ -232,6 +240,7 @@ int lstat(const char *pathname, struct stat *statbuf) {
     return real_lstat ? real_lstat(pathname, statbuf) : -1;
 }
 
+#if !defined(__ANDROID__) || defined(__LP64__)
 int lstat64(const char *pathname, struct stat64 *statbuf) {
     init_pointers();
     for (int i = 0; i < g_subsystem_count; i++) {
@@ -243,6 +252,7 @@ int lstat64(const char *pathname, struct stat64 *statbuf) {
     }
     return real_lstat64 ? real_lstat64(pathname, statbuf) : -1;
 }
+#endif
 
 int fstat(int fd, struct stat *statbuf) {
     init_pointers();
@@ -258,6 +268,7 @@ int fstat(int fd, struct stat *statbuf) {
     return real_fstat ? real_fstat(fd, statbuf) : -1;
 }
 
+#if !defined(__ANDROID__) || defined(__LP64__)
 int fstat64(int fd, struct stat64 *statbuf) {
     init_pointers();
     ShimHandle *h = shim_get_handle(fd);
@@ -271,6 +282,7 @@ int fstat64(int fd, struct stat64 *statbuf) {
     }
     return real_fstat64 ? real_fstat64(fd, statbuf) : -1;
 }
+#endif
 
 int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     init_pointers();
@@ -284,6 +296,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     return real_fstatat ? real_fstatat(dirfd, pathname, statbuf, flags) : -1;
 }
 
+#if !defined(__ANDROID__) || defined(__LP64__)
 int fstatat64(int dirfd, const char *pathname, struct stat64 *statbuf, int flags) {
     init_pointers();
     for (int i = 0; i < g_subsystem_count; i++) {
@@ -295,6 +308,7 @@ int fstatat64(int dirfd, const char *pathname, struct stat64 *statbuf, int flags
     }
     return real_fstatat64 ? real_fstatat64(dirfd, pathname, statbuf, flags) : -1;
 }
+#endif
 
 int access(const char *pathname, int mode) {
     init_pointers();
@@ -555,12 +569,27 @@ long syscall(long number, ...) {
             return ioctl(fd, (ioctl_req_t)a2, (void *)a3);
         }
     }
+#ifdef SYS_mmap
     else if (number == SYS_mmap) {
         int fd = (int)a5;
         if (fd >= 0 && fd < 1024 && g_vsouchi_fds[fd]) {
             return (long)mmap((void *)a1, (size_t)a2, (int)a3, (int)a4, fd, (off_t)a6);
         }
     }
+#endif
+#ifdef SYS_mmap2
+    /*
+     * ARM EABI exposes mmap2 instead of mmap. Its final argument is an
+     * offset in 4096-byte pages, not bytes.
+     */
+    else if (number == SYS_mmap2) {
+        int fd = (int)a5;
+        if (fd >= 0 && fd < 1024 && g_vsouchi_fds[fd]) {
+            return (long)mmap64((void *)a1, (size_t)a2, (int)a3, (int)a4,
+                                fd, (off64_t)a6 * 4096);
+        }
+    }
+#endif
 #ifdef SYS_open
     else if (number == SYS_open) {
         for (int i = 0; i < g_subsystem_count; i++) {
