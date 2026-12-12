@@ -516,7 +516,11 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
     return real_mmap ? real_mmap(addr, length, prot, flags, fd, offset) : MAP_FAILED;
 }
 
-#if defined(__LP64__)
+/*
+ * mmap64 is also used by 32-bit Android/Bionic callers. Keep this
+ * interceptor available on every ABI so V4L2 virtual fds are translated
+ * before Bionic issues the underlying mmap2 syscall.
+ */
 void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t offset) {
     init_pointers();
     ShimHandle *h = shim_get_handle(fd);
@@ -535,7 +539,6 @@ void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t off
     if (real_mmap64) return real_mmap64(addr, length, prot, flags, fd, offset);
     return real_mmap ? real_mmap(addr, length, prot, flags, fd, (off_t)offset) : MAP_FAILED;
 }
-#endif
 
 int ioctl(int fd, ioctl_req_t request, ...) {
     init_pointers();
