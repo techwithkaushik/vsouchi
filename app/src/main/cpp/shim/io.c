@@ -543,10 +543,12 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 }
 
 /*
- * mmap64 is also used by 32-bit Android/Bionic callers. Keep this
- * interceptor available on every ABI so V4L2 virtual fds are translated
- * before Bionic issues the underlying mmap2 syscall.
+ * 32-bit Android/Bionic callers use mmap64 before issuing mmap2, so this
+ * wrapper must be present there. On 32-bit glibc with large-file support,
+ * sys/mman.h redirects the mmap definition to the mmap64 symbol; defining
+ * a second mmap64 wrapper would emit a duplicate symbol.
  */
+#if defined(__LP64__) || defined(__ANDROID__)
 void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t offset) {
     init_pointers();
     ShimHandle *h = shim_get_handle(fd);
@@ -565,6 +567,7 @@ void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off64_t off
     if (real_mmap64) return real_mmap64(addr, length, prot, flags, fd, offset);
     return real_mmap ? real_mmap(addr, length, prot, flags, fd, (off_t)offset) : MAP_FAILED;
 }
+#endif
 
 int ioctl(int fd, ioctl_req_t request, ...) {
     init_pointers();
