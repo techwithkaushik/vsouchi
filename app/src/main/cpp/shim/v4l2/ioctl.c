@@ -657,8 +657,26 @@ static int handle_vidioc_create_bufs(const V4l2IoctlContext *ctx) {
     fprintf(stderr, "[vSouchi/v4l2] CREATE_BUFS index=%u count=%u memory=%u format.type=%u flags=0x%x\\n",
             create->index, create->count, create->memory,
             create->format.type, create->flags);
-    if (create->index != 0 || create->count == 0) {
-        fprintf(stderr, "[vSouchi/v4l2] CREATE_BUFS rejected: unsupported index/count\\n");
+
+    /*
+     * v4l2-ctl probes CREATE_BUFS with count=0 to query buffer
+     * capabilities (stream_buf_caps()). This is a query only: do not
+     * allocate buffers or forward it to REQBUFS.
+     */
+    if (create->count == 0) {
+        if (create->index != 0 ||
+            create->format.type != V4L2_BUF_TYPE_VIDEO_CAPTURE ||
+            create->memory != V4L2_MEMORY_MMAP) {
+            errno = EINVAL;
+            return -1;
+        }
+        create->capabilities = V4L2_BUF_CAP_SUPPORTS_MMAP |
+                               V4L2_BUF_CAP_SUPPORTS_ORPHANED_BUFS;
+        memset(create->reserved, 0, sizeof(create->reserved));
+        return 0;
+    }
+
+    if (create->index != 0) {
         errno = EINVAL;
         return -1;
     }
