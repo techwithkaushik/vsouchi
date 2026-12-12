@@ -108,7 +108,7 @@ static void v4l2_buffer_from_time32(struct v4l2_buffer *dst,
     dst->m.offset = src->m.offset;
     dst->length = src->length;
     dst->reserved2 = src->reserved2;
-    dst->request_fd = src->request_fd;
+    dst->reserved = src->reserved;
 }
 
 static void v4l2_buffer_to_time32(struct v4l2_buffer_time32 *dst,
