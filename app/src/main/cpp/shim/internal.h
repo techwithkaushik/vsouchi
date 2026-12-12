@@ -61,6 +61,7 @@ int shim_fd_has_event(int fd);
 ShimHandle *shim_get_handle(int fd);
 void shim_put_handle(ShimHandle *h);
 void shim_register_handle(int fd, ShimHandle *h, int flags);
+int shim_adopt_eventfd(int fd, int event_fd, ShimHandle *h);
 void shim_clear_handle_memfds(ShimHandle *h);
 
 int shim_connect_broker_node(const char *rel_node, int minor, int flags, const ShimSubsystemOps *ops);
