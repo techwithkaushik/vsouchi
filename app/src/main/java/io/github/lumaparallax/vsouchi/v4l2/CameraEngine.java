@@ -72,7 +72,14 @@ public class CameraEngine {
     @SuppressLint("MissingPermission")
     public synchronized void start(int width, int height, int fps, int format) {
         if (isStreaming && width == activeWidth && height == activeHeight && fps == activeFps && format == activeFormat) return;
-        isStreaming = false;
+        /*
+         * Mark the new stream request active before configuring the reader/session.
+         * Camera2 callbacks run asynchronously and may arrive before start() returns.
+         * Setting this only at the end can make onConfigured() discard a valid
+         * session, especially after a resolution/format change or while opening.
+         */
+        isStreaming = true;
+        activeFps = fps;
 
         if (backgroundThread == null) {
             backgroundThread = new HandlerThread("CameraThread");
@@ -92,6 +99,7 @@ public class CameraEngine {
             activeSurface = bridge.nativeCreateImageReader(width, height, format, 4);
 
             if (activeSurface == null) {
+                isStreaming = false;
                 Logger.e(TAG, "FATAL: C-Bridge failed to allocate NDK ImageReader!", null);
                 return;
             }
@@ -119,6 +127,11 @@ public class CameraEngine {
         }
 
         if (cameraDevice == null) {
+            /*
+             * A second STREAMON can arrive while Camera2 is still opening.
+             * Keep the request active; onOpened() will configure the latest
+             * reader/surface instead of closing the camera as a stale request.
+             */
             if (isCameraBooting) return;
             isCameraBooting = true;
             try {
@@ -165,10 +178,12 @@ public class CameraEngine {
                         }
                     }
                 }, backgroundHandler);
-            } catch (Exception e) { isCameraBooting = false; }
+            } catch (Exception e) {
+                isCameraBooting = false;
+                isStreaming = false;
+                Logger.e(TAG, "Failed to open camera for streaming", e);
+            }
         }
-
-        isStreaming = true;
     }
 
     private synchronized void createSession() {
