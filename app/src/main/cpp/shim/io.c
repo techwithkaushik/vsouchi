@@ -547,14 +547,24 @@ int ioctl(int fd, ioctl_req_t request, ...) {
     ShimHandle *h = shim_get_handle(fd);
     if (h) {
         const ShimSubsystemOps *ops = h->ops;
+        const char *subsystem = (ops && ops->name) ? ops->name : "(unnamed)";
         shim_put_handle(h);
         if (ops && ops->handle_ioctl) {
-            return ops->handle_ioctl(fd, (int)request, arg);
+            int result = ops->handle_ioctl(fd, (int)request, arg);
+            if (result < 0) {
+                fprintf(stderr, "[vSouchi/ioctl] handled fd=%d request=0x%08x subsystem=%s result=%d errno=%d\\n",
+                        fd, (uint32_t)request, subsystem, result, errno);
+            }
+            return result;
         }
+        fprintf(stderr, "[vSouchi/ioctl] tracked fd=%d request=0x%08x but no handler\\n",
+                fd, (uint32_t)request);
         errno = ENOTTY;
         return -1;
     }
 
+    fprintf(stderr, "[vSouchi/ioctl] UNTRACKED fd=%d request=0x%08x; forwarding to kernel\\n",
+            fd, (uint32_t)request);
     return real_ioctl ? real_ioctl(fd, request, arg) : -1;
 }
 
