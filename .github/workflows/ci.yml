@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'master'
+      - 'arm32-support'
   pull_request:
     branches:
       - 'master'
@@ -51,7 +52,9 @@ jobs:
                sudo apt-get install -y --no-install-recommends \
                  -o Acquire::Retries=5 \
                  gcc-aarch64-linux-gnu \
-                 libc6-dev-arm64-cross; then
+                 libc6-dev-arm64-cross \
+                 gcc-arm-linux-gnueabihf \
+                 libc6-dev-armhf-cross; then
               APT_OK=1
               break
             fi
@@ -73,91 +76,92 @@ jobs:
         run: |
           NDK_TOOLCHAIN="${ANDROID_HOME}/ndk/${NDK_VERSION}/build/cmake/android.toolchain.cmake"
 
-          # 1. Bionic (arm64-v8a)
-          cmake -S app/src/main/cpp -B build-bionic-arm64-dbg \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN" \
-            -DANDROID_ABI="arm64-v8a" \
-            -DANDROID_PLATFORM=android-26 \
-            -DBUILD_SHIM=libc \
-            -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build-bionic-arm64-dbg
+          build_bionic() {
+            local abi="$1"
+            local dir="$2"
+            cmake -S app/src/main/cpp -B "$dir" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN" \
+              -DANDROID_ABI="$abi" \
+              -DANDROID_PLATFORM=android-26 \
+              -DBUILD_SHIM=libc \
+              -DCMAKE_BUILD_TYPE=Debug
+            cmake --build "$dir" --parallel
+          }
 
-          # 2. Bionic (x86_64)
-          cmake -S app/src/main/cpp -B build-bionic-x86_64-dbg \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN" \
-            -DANDROID_ABI="x86_64" \
-            -DANDROID_PLATFORM=android-26 \
-            -DBUILD_SHIM=libc \
-            -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build-bionic-x86_64-dbg
+          build_glibc() {
+            local compiler="$1"
+            local dir="$2"
+            cmake -S app/src/main/cpp -B "$dir" \
+              -DBUILD_SHIM=glibc \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_C_COMPILER="$compiler"
+            cmake --build "$dir" --parallel
+          }
 
-          # 3. Glibc (aarch64)
-          cmake -S app/src/main/cpp -B build-glibc-arm64-dbg \
-            -DBUILD_SHIM=glibc \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc
-          cmake --build build-glibc-arm64-dbg
+          # Android/Bionic shims
+          build_bionic armeabi-v7a build-bionic-arm32-dbg
+          build_bionic arm64-v8a build-bionic-arm64-dbg
+          build_bionic x86_64 build-bionic-x86_64-dbg
 
-          # 4. Glibc (x86_64)
-          cmake -S app/src/main/cpp -B build-glibc-x86_64-dbg \
-            -DBUILD_SHIM=glibc \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=gcc
-          cmake --build build-glibc-x86_64-dbg
+          # Linux/Glibc shims
+          build_glibc arm-linux-gnueabihf-gcc build-glibc-arm32-dbg
+          build_glibc aarch64-linux-gnu-gcc build-glibc-arm64-dbg
+          build_glibc gcc build-glibc-x86_64-dbg
 
       - name: Package Debug Bundles
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           mkdir -p dist/staging
 
-          APP_DBG_ARM=$(find app/build/outputs/apk/debug/ -name "*arm64-v8a*.apk" | head -n 1)
-          APP_DBG_X86=$(find app/build/outputs/apk/debug/ -name "*x86_64*.apk" | head -n 1)
-          LOADER_DBG=$(find classLoader/build/outputs/apk/debug/ -name "*.apk" | head -n 1)
+          APP_DBG_ARM32=$(find app/build/outputs/apk/debug/ -name "*armeabi-v7a*.apk" -print -quit)
+          APP_DBG_ARM64=$(find app/build/outputs/apk/debug/ -name "*arm64-v8a*.apk" -print -quit)
+          APP_DBG_X86=$(find app/build/outputs/apk/debug/ -name "*x86_64*.apk" -print -quit)
+          LOADER_DBG=$(find classLoader/build/outputs/apk/debug/ -name "*.apk" -print -quit)
 
-          BIONIC_DBG_ARM="build-bionic-arm64-dbg/libvsouchi.so"
-          BIONIC_DBG_X86="build-bionic-x86_64-dbg/libvsouchi.so"
-          GLIBC_DBG_ARM="build-glibc-arm64-dbg/libvsouchi-glibc.so"
-          GLIBC_DBG_X86="build-glibc-x86_64-dbg/libvsouchi-glibc.so"
           RUNNER_SRC=".github/scripts/vsouchi-debug.sh"
 
-          for f in "$APP_DBG_ARM" "$APP_DBG_X86" "$LOADER_DBG" \
-                   "$BIONIC_DBG_ARM" "$BIONIC_DBG_X86" "$GLIBC_DBG_ARM" "$GLIBC_DBG_X86" \
-                   "$RUNNER_SRC"; do
-            if [ -z "$f" ] || [ ! -f "$f" ]; then
-              echo "Error: Missing required build artifact or script: $f"
-              exit 1
-            fi
-          done
-
           create_bundle() {
-            local bundle_name="$1"
+            local arch="$1"
             local app_apk="$2"
-            local loader_apk="$3"
-            local bionic_so="$4"
-            local glibc_so="$5"
-
+            local bionic_so="$3"
+            local glibc_so="$4"
+            local bundle_name="vsouchi-${SHORT_SHA}-debug-${arch}"
             local target_dir="dist/staging/${bundle_name}"
+
+            for f in "$app_apk" "$LOADER_DBG" "$bionic_so" "$glibc_so" "$RUNNER_SRC"; do
+              if [ -z "$f" ] || [ ! -f "$f" ]; then
+                echo "Error: Missing required build artifact: $f"
+                exit 1
+              fi
+            done
+
             mkdir -p "$target_dir"
             cp "$app_apk" "$target_dir/vsouchi-app-debug.apk"
             cp "$bionic_so" "$target_dir/libvsouchi.so"
             cp "$glibc_so" "$target_dir/libvsouchi-glibc.so"
-
-            cp "$loader_apk" "$target_dir/classLoader.apk"
+            cp "$LOADER_DBG" "$target_dir/classLoader.apk"
             chmod 444 "$target_dir/classLoader.apk"
-
             cp "$RUNNER_SRC" "$target_dir/vsouchi-debug.sh"
             chmod +x "$target_dir/vsouchi-debug.sh"
-
             tar -czf "dist/${bundle_name}.tar.gz" -C dist/staging "$bundle_name"
           }
 
-          create_bundle "vsouchi-${SHORT_SHA}-debug-aarch64" \
-            "$APP_DBG_ARM" "$LOADER_DBG" "$BIONIC_DBG_ARM" "$GLIBC_DBG_ARM"
-
-          create_bundle "vsouchi-${SHORT_SHA}-debug-x86_64" \
-            "$APP_DBG_X86" "$LOADER_DBG" "$BIONIC_DBG_X86" "$GLIBC_DBG_X86"
+          create_bundle arm32 "$APP_DBG_ARM32" \
+            build-bionic-arm32-dbg/libvsouchi.so build-glibc-arm32-dbg/libvsouchi-glibc.so
+          create_bundle aarch64 "$APP_DBG_ARM64" \
+            build-bionic-arm64-dbg/libvsouchi.so build-glibc-arm64-dbg/libvsouchi-glibc.so
+          create_bundle x86_64 "$APP_DBG_X86" \
+            build-bionic-x86_64-dbg/libvsouchi.so build-glibc-x86_64-dbg/libvsouchi-glibc.so
 
           rm -rf dist/staging
+
+      - name: Upload ARM32 Debug Bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: vsouchi-ci-debug-arm32
+          path: dist/*-debug-arm32.tar.gz
+          retention-days: 5
+          if-no-files-found: error
 
       - name: Upload AArch64 Debug Bundle
         uses: actions/upload-artifact@v7

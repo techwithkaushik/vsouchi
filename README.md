@@ -94,17 +94,19 @@ _vSouchi_ aims to remain unprivileged and purely in userspace by emulating virtu
 
 ## Getting Started
 
-Install the `vSouchi` APK from the [latest release](https://github.com/lumaparallax/vsouchi/releases/latest).
+Install the `vSouchi` APK from the [latest release](https://github.com/techwithkaushik/vsouchi/releases/latest).
 > Requires Android 8 or later
 
 ### For Termux
 
 Download the release tarball:
 
-(These commands assume an aarch64/arm64 architecture. Change it to x86_64 for your system if necessary.)
+(Choose the archive matching your Linux userspace: `arm32` for ARMv7 hard-float, `aarch64` for 64-bit ARM, or `x86_64` for 64-bit x86.)
 
 ```bash
-curl -fLO https://github.com/lumaparallax/vsouchi/releases/latest/download/vsouchi-aarch64.tar.gz
+curl -fLO https://github.com/techwithkaushik/vsouchi/releases/latest/download/vsouchi-aarch64.tar.gz
+# For 32-bit ARM Termux use: vsouchi-arm32.tar.gz
+# For x86_64 use: vsouchi-x86_64.tar.gz
 ```
 
 Extract the tarball into `~/.vsouchi` directory:
@@ -253,7 +255,7 @@ v4l2-ctl --set-ctrl=vertical_flip=1 # or 0
 This project depends on the `libyuv` submodule for converting Android pixel formats to YUV. Clone the repository recursively using:
 
 ```bash
-git clone --recurse-submodules https://github.com/lumaparallax/vsouchi.git
+git clone --recurse-submodules https://github.com/techwithkaushik/vsouchi.git
 ```
 
 ### Building the Shim
@@ -262,6 +264,15 @@ By default, the CMake build compiles the broker and bridge native libraries requ
 
 ```bash
 cmake -S app/src/main/cpp -B build -DBUILD_SHIM=libc
+
+# For ARM32 Android (NDK ABI):
+cmake -S app/src/main/cpp -B build-arm32 \\
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \\
+  -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-26 -DBUILD_SHIM=libc
+
+# For the ARM32 Linux/glibc shim (on an x86_64 Linux build host):
+cmake -S app/src/main/cpp -B build-glibc-arm32 \\
+  -DBUILD_SHIM=glibc -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc
 ```
 
 ### Debug Builds
