@@ -14,6 +14,8 @@ if (hasKeyProps) {
     propsFile.withInputStream { props.load(it) }
 }
 
+def supportedAbis = ["armeabi-v7a", "arm64-v8a", "x86_64"]
+
 android {
     namespace = 'io.github.lumaparallax.vsouchi'
     compileSdk = 34
@@ -32,7 +34,7 @@ android {
         versionName "1.0.0"
 
         ndk {
-            abiFilters "arm64-v8a", "x86_64"
+            abiFilters(*supportedAbis)
         }
     }
 
@@ -40,7 +42,7 @@ android {
         abi {
             enable = true
             reset()
-            include "arm64-v8a", "x86_64"
+            include(*supportedAbis)
             universalApk = true
         }
     }
