@@ -671,7 +671,6 @@ static int handle_vidioc_create_bufs(const V4l2IoctlContext *ctx) {
 
     create->count = req.count;
     create->capabilities = req.capabilities;
-    create->max_num_buffers = req.count;
     memset(create->reserved, 0, sizeof(create->reserved));
     return 0;
 }
