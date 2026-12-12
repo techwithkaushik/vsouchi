@@ -640,6 +640,42 @@ static int handle_vidioc_reqbufs(const V4l2IoctlContext *ctx) {
     return 0;
 }
 
+/*
+ * The broker currently exposes the REQBUFS allocation path only. v4l2-ctl
+ * probes CREATE_BUFS first on some builds, so support its initial allocation
+ * request by translating it to REQBUFS. Appending buffers (non-zero index)
+ * is not supported by this backend.
+ */
+static int handle_vidioc_create_bufs(const V4l2IoctlContext *ctx) {
+    CHECK_ARG(ctx->arg);
+    struct v4l2_create_buffers *create =
+        (struct v4l2_create_buffers *)ctx->arg;
+
+    if (create->index != 0 || create->count == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    struct v4l2_requestbuffers req;
+    memset(&req, 0, sizeof(req));
+    req.count = create->count;
+    req.type = create->format.type;
+    req.memory = create->memory;
+    req.flags = create->flags;
+
+    V4l2IoctlContext req_ctx = *ctx;
+    req_ctx.request = (uint32_t)VIDIOC_REQBUFS;
+    req_ctx.arg = &req;
+    int result = handle_vidioc_reqbufs(&req_ctx);
+    if (result < 0) return result;
+
+    create->count = req.count;
+    create->capabilities = req.capabilities;
+    create->max_num_buffers = req.count;
+    memset(create->reserved, 0, sizeof(create->reserved));
+    return 0;
+}
+
 static int handle_vidioc_querybuf(const V4l2IoctlContext *ctx) {
     CHECK_ARG(ctx->arg);
     struct v4l2_buffer *buf = (struct v4l2_buffer *)ctx->arg;
@@ -1055,6 +1091,7 @@ static const V4l2IoctlHandlerEntry kIoctlHandlers[] = {
     { (uint32_t)VIDIOC_ENUM_FRAMESIZES,     handle_vidioc_enum_framesizes },
     { (uint32_t)VIDIOC_ENUM_FRAMEINTERVALS, handle_vidioc_enum_frameintervals },
     { (uint32_t)VIDIOC_REQBUFS,             handle_vidioc_reqbufs },
+    { (uint32_t)VIDIOC_CREATE_BUFS,         handle_vidioc_create_bufs },
     { (uint32_t)VIDIOC_QUERYBUF,            handle_vidioc_querybuf },
     { (uint32_t)VIDIOC_QBUF,                handle_vidioc_qbuf },
     { (uint32_t)VIDIOC_DQBUF,               handle_vidioc_dqbuf },
