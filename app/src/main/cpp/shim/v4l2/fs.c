@@ -96,7 +96,7 @@ static int is_vdev_dirfd(int dirfd) {
     ssize_t len = -1;
 #endif
     if (len < 0 || (size_t)len >= sizeof(target)) return 0;
-    target[len] = '\\0';
+    target[len] = '\0';
 
     const char *base_dir = vsouchi_get_vdev_path();
     return base_dir && strcmp(target, base_dir) == 0;
