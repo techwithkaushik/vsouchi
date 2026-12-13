@@ -166,8 +166,17 @@ void shim_put_handle(ShimHandle *h) {
     }
 }
 
+/* Prevent Bionic's internal __openat interposer from recursing into dlsym(). */
+#if defined(__ANDROID__)
+static __thread int g_init_pointers_active;
+#endif
+
 __attribute__((constructor)) void init_pointers(void) {
     if (real_open) return;
+#if defined(__ANDROID__)
+    if (g_init_pointers_active) return;
+    g_init_pointers_active = 1;
+#endif
     real_open = dlsym(RTLD_NEXT, "open");
     real_open64 = dlsym(RTLD_NEXT, "open64");
     real_openat = dlsym(RTLD_NEXT, "openat");
@@ -203,6 +212,9 @@ __attribute__((constructor)) void init_pointers(void) {
     real_dup = dlsym(RTLD_NEXT, "dup");
     real_dup2 = dlsym(RTLD_NEXT, "dup2");
     real_dup3 = dlsym(RTLD_NEXT, "dup3");
+#if defined(__ANDROID__)
+    g_init_pointers_active = 0;
+#endif
 }
 
 /* Directory interceptors */
@@ -437,8 +449,46 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
  * argument, matching the kernel openat interface.
  */
 #if defined(__ANDROID__)
+/*
+ * dlsym() may itself open files while init_pointers() is resolving symbols.
+ * During that narrow window, do not enter the shim dispatcher: it would
+ * re-enter initialization. Issue the ARM/AArch64 openat syscall directly.
+ */
+static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = __NR_openat;
+    register long x0 __asm__("x0") = dirfd;
+    register long x1 __asm__("x1") = (long)pathname;
+    register long x2 __asm__("x2") = flags;
+    register long x3 __asm__("x3") = mode;
+    __asm__ volatile("svc 0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x8) : "memory", "cc");
+    long result = x0;
+#elif defined(__arm__)
+    register long r7 __asm__("r7") = __NR_openat;
+    register long r0 __asm__("r0") = dirfd;
+    register long r1 __asm__("r1") = (long)pathname;
+    register long r2 __asm__("r2") = flags;
+    register long r3 __asm__("r3") = mode;
+    __asm__ volatile("svc 0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r7) : "memory", "cc");
+    long result = r0;
+#else
+    errno = ENOSYS;
+    return -1;
+#endif
+    if (result < 0 && result >= -4095) {
+        errno = (int)-result;
+        return -1;
+    }
+    return (int)result;
+}
+
 __attribute__((visibility("default")))
 int __openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+#if defined(__ANDROID__)
+    if (g_init_pointers_active) {
+        return shim_bootstrap_openat(dirfd, pathname, flags, mode);
+    }
+#endif
     return shim_intercept_openat(dirfd, pathname, flags, mode);
 }
 #endif
