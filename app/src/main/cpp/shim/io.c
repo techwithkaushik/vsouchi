@@ -455,6 +455,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
  * re-enter initialization. Issue the ARM/AArch64 openat syscall directly.
  */
 static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+    long result = -ENOSYS;
 #if defined(__aarch64__)
     register long x8 __asm__("x8") = __NR_openat;
     register long x0 __asm__("x0") = dirfd;
@@ -462,7 +463,7 @@ static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mod
     register long x2 __asm__("x2") = flags;
     register long x3 __asm__("x3") = mode;
     __asm__ volatile("svc 0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x8) : "memory", "cc");
-    long result = x0;
+    result = x0;
 #elif defined(__arm__)
     long nr = __NR_openat;
     long r0 = dirfd;
@@ -481,7 +482,7 @@ static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mod
         : "+r"(r0)
         : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
         : "memory", "cc");
-    long result = r0;
+    result = r0;
 #else
     errno = ENOSYS;
     return -1;
