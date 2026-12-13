@@ -474,9 +474,9 @@ static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mod
      * register variable bound to it. Save/restore it explicitly instead.
      */
     __asm__ volatile(
-        "push {r7}\\n"
-        "mov r7, %4\\n"
-        "svc 0\\n"
+        "push {r7}\n"
+        "mov r7, %4\n"
+        "svc 0\n"
         "pop {r7}"
         : "+r"(r0)
         : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
