@@ -52,7 +52,9 @@ int (*real_fstatat)(int dirfd, const char *pathname, struct stat *statbuf, int f
 int (*real_fstatat64)(int dirfd, const char *pathname, struct stat64 *statbuf, int flags) = NULL;
 int (*real_access)(const char *pathname, int mode) = NULL;
 DIR *(*real_opendir)(const char *name) = NULL;
+#if !defined(__GLIBC__) || defined(__LP64__)
 struct dirent *(*real_readdir)(DIR *dirp) = NULL;
+#endif
 #if defined(__GLIBC__)
 struct dirent64 *(*real_readdir64)(DIR *dirp) = NULL;
 #endif
@@ -171,8 +173,10 @@ __attribute__((constructor)) void init_pointers(void) {
     real_fstatat64 = dlsym(RTLD_NEXT, "fstatat64");
     real_access = dlsym(RTLD_NEXT, "access");
     real_opendir = dlsym(RTLD_NEXT, "opendir");
+#if !defined(__GLIBC__) || defined(__LP64__)
     real_readdir = dlsym(RTLD_NEXT, "readdir");
-    #if defined(__GLIBC__)
+#endif
+#if defined(__GLIBC__)
     real_readdir64 = dlsym(RTLD_NEXT, "readdir64");
 #endif
     real_syscall = dlsym(RTLD_NEXT, "syscall");
@@ -205,14 +209,21 @@ DIR *opendir(const char *name) {
 }
 
 /* Rewrite virtual video socket entries before V4L2 enumerators inspect d_type. */
+#if !defined(__GLIBC__) || defined(__LP64__)
 struct dirent *readdir(DIR *dirp) {
     init_pointers();
     struct dirent *entry = real_readdir ? real_readdir(dirp) : NULL;
     if (entry) shim_v4l2_fix_dirent(dirfd(dirp), entry);
     return entry;
 }
+#endif
 
 #if defined(__GLIBC__)
+/*
+ * On 32-bit glibc with large-file support, readdir is redirected to the
+ * readdir64 symbol. Defining both wrappers emits the same symbol twice.
+ * The readdir64 wrapper therefore also covers readdir callers on that ABI.
+ */
 struct dirent64 *readdir64(DIR *dirp) {
     init_pointers();
     struct dirent64 *entry = real_readdir64 ? real_readdir64(dirp) : NULL;
