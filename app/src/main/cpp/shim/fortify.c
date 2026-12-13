@@ -34,6 +34,13 @@ int __openat_2(int dirfd, const char *pathname, int flags) {
 }
 
 int __openat64_2(int dirfd, const char *pathname, int flags) {
+    if (pathname && __builtin_strncmp(pathname, "/dev/video", 10) == 0) {
+        extern int getpid(void);
+        extern int fprintf(void *, const char *, ...);
+        extern void *stderr;
+        fprintf(stderr, "[vSouchi/fortify-openat64] pid=%d dirfd=%d path=%s flags=0x%x\\n",
+                getpid(), dirfd, pathname, flags);
+    }
     return openat64(dirfd, pathname, flags);
 }
 #endif
