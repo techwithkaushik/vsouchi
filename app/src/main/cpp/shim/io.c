@@ -464,12 +464,23 @@ static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mod
     __asm__ volatile("svc 0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x8) : "memory", "cc");
     long result = x0;
 #elif defined(__arm__)
-    register long r7 __asm__("r7") = __NR_openat;
-    register long r0 __asm__("r0") = dirfd;
-    register long r1 __asm__("r1") = (long)pathname;
-    register long r2 __asm__("r2") = flags;
-    register long r3 __asm__("r3") = mode;
-    __asm__ volatile("svc 0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r7) : "memory", "cc");
+    long nr = __NR_openat;
+    long r0 = dirfd;
+    long r1 = (long)pathname;
+    long r2 = flags;
+    long r3 = mode;
+    /*
+     * Clang reserves r7 as the frame pointer on ARM32 and rejects a
+     * register variable bound to it. Save/restore it explicitly instead.
+     */
+    __asm__ volatile(
+        "push {r7}\\n"
+        "mov r7, %4\\n"
+        "svc 0\\n"
+        "pop {r7}"
+        : "+r"(r0)
+        : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
+        : "memory", "cc");
     long result = r0;
 #else
     errno = ENOSYS;
