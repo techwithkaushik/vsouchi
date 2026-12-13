@@ -399,14 +399,18 @@ int open64(const char *pathname, int flags, ...) {
 }
 #endif
 
-int openat(int dirfd, const char *pathname, int flags, ...) {
+/*
+ * Shared non-variadic openat dispatcher. Fortified Bionic entry points must
+ * call this directly: calling the public openat() symbol from inside the
+ * preload DSO can be rebound by the Android linker to libc and skip the
+ * subsystem hooks.
+ */
+int shim_intercept_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
     if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
-        fprintf(stderr, "[vSouchi/io-openat] exported wrapper pid=%d dirfd=%d path=%s flags=0x%x\\n",
+        fprintf(stderr, "[vSouchi/openat-dispatch] pid=%d dirfd=%d path=%s flags=0x%x\\n",
                 getpid(), dirfd, pathname, flags);
     }
     init_pointers();
-    mode_t mode = 0;
-    if (flags & O_CREAT) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); }
     for (int i = 0; i < g_subsystem_count; i++) {
         if (g_subsystems[i]->openat) {
             int handled = 0;
@@ -415,6 +419,12 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
         }
     }
     return real_openat ? real_openat(dirfd, pathname, flags, mode) : -1;
+}
+
+int openat(int dirfd, const char *pathname, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); }
+    return shim_intercept_openat(dirfd, pathname, flags, mode);
 }
 
 #if defined(__LP64__)
