@@ -675,7 +675,7 @@ long syscall(long number, ...) {
                 struct shim_linux_dirent64 *entry =
                     (struct shim_linux_dirent64 *)cursor;
                 if (entry->d_reclen < header_size + 1 ||
-                    entry->d_reclen > (unsigned short)remaining) {
+                    (long)entry->d_reclen > remaining) {
                     break;
                 }
                 shim_v4l2_fix_dirent_name((int)a1, entry->d_name, &entry->d_type);
