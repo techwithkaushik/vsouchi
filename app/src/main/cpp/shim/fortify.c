@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "shim/internal.h"
 
 // Forward declarations of the intercepted routines implemented in shim/io.c
 int open(const char *pathname, int flags, ...);
@@ -34,7 +35,7 @@ int __openat_2(int dirfd, const char *pathname, int flags) {
         fprintf(stderr, "[vSouchi/fortify-openat2] pid=%d dirfd=%d path=%s flags=0x%x\n",
                 getpid(), dirfd, pathname, flags);
     }
-    return openat(dirfd, pathname, flags);
+    return shim_intercept_openat(dirfd, pathname, flags, 0);
 }
 #endif
 
