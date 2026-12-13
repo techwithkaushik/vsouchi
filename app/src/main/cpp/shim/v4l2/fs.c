@@ -617,6 +617,10 @@ static int shim_v4l2_openat(int dirfd, const char *pathname, int flags, mode_t m
 
 static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/openat64] hook pid=%d dirfd=%d path=%s flags=0x%x\\n",
+                getpid(), dirfd, pathname, flags);
+    }
     if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
         const char *base_dir = vsouchi_get_vdev_path();
         int fd = (base_dir && real_openat64) ? real_openat64(dirfd, base_dir, flags, mode) : -1;
@@ -648,6 +652,9 @@ static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t
 
     if (strncmp(pathname, "/dev/video", 10) == 0 || (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9')) {
         int vfd = open_v4l2_node(pathname, flags);
+        int open_errno = errno;
+        fprintf(stderr, "[vSouchi/openat64] broker result fd=%d errno=%d (%s)\\n",
+                vfd, open_errno, strerror(open_errno));
         if (vfd >= 0) {
             *handled = 1;
             return vfd;
@@ -658,6 +665,10 @@ static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t
 
 static long shim_v4l2_syscall_openat(long dirfd, const char *path, long flags, long mode, int *handled) {
     *handled = 0;
+    if (path && strncmp(path, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/syscall-openat] hook pid=%d dirfd=%ld path=%s flags=0x%lx\\n",
+                getpid(), dirfd, path, flags);
+    }
     if (is_dev_directory_path(path) && (flags & O_DIRECTORY)) {
         const char *base_dir = vsouchi_get_vdev_path();
         long fd = (base_dir && real_syscall)
@@ -690,6 +701,9 @@ static long shim_v4l2_syscall_openat(long dirfd, const char *path, long flags, l
 
     if (strncmp(path, "/dev/video", 10) == 0 || (strncmp(path, "video", 5) == 0 && path[5] >= '0' && path[5] <= '9')) {
         int vfd = open_v4l2_node(path, (int)flags);
+        int open_errno = errno;
+        fprintf(stderr, "[vSouchi/syscall-openat] broker result fd=%d errno=%d (%s)\\n",
+                vfd, open_errno, strerror(open_errno));
         if (vfd >= 0) {
             *handled = 1;
             return vfd;
