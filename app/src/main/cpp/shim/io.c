@@ -685,6 +685,17 @@ long syscall(long number, ...) {
     long a6 = va_arg(args, long);
     va_end(args);
 
+#ifdef SYS_openat
+    /* Chromium may call openat through the exported syscall() API instead
+     * of the openat()/__openat_2 libc entry points. Route that path through
+     * the same virtual-device dispatcher before forwarding to the kernel.
+     */
+    if (number == SYS_openat) {
+        return (long)shim_intercept_openat(
+            (int)a1, (const char *)a2, (int)a3, (mode_t)a4);
+    }
+#endif
+
 #ifdef SYS_getdents64
     if (number == SYS_getdents64) {
         /* Raw getdents64 callers bypass the readdir()/readdir64() wrappers.
