@@ -447,9 +447,9 @@ static long shim_raw_openat(int dirfd, const char *pathname, int flags, mode_t m
     long r3 = mode;
     long nr = __NR_openat;
     __asm__ volatile(
-        "push {r7}\\n"
-        "mov r7, %4\\n"
-        "svc 0\\n"
+        "push {r7}\n"
+        "mov r7, %4\n"
+        "svc 0\n"
         "pop {r7}"
         : "+r"(r0)
         : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
@@ -705,18 +705,18 @@ int ioctl(int fd, ioctl_req_t request, ...) {
         if (ops && ops->handle_ioctl) {
             int result = ops->handle_ioctl(fd, (int)request, arg);
             if (result < 0) {
-                fprintf(stderr, "[vSouchi/ioctl] handled fd=%d request=0x%08x subsystem=%s result=%d errno=%d\\n",
+                fprintf(stderr, "[vSouchi/ioctl] handled fd=%d request=0x%08x subsystem=%s result=%d errno=%d\n",
                         fd, (uint32_t)request, subsystem, result, errno);
             }
             return result;
         }
-        fprintf(stderr, "[vSouchi/ioctl] tracked fd=%d request=0x%08x but no handler\\n",
+        fprintf(stderr, "[vSouchi/ioctl] tracked fd=%d request=0x%08x but no handler\n",
                 fd, (uint32_t)request);
         errno = ENOTTY;
         return -1;
     }
 
-    fprintf(stderr, "[vSouchi/ioctl] UNTRACKED fd=%d request=0x%08x; forwarding to kernel\\n",
+    fprintf(stderr, "[vSouchi/ioctl] UNTRACKED fd=%d request=0x%08x; forwarding to kernel\n",
             fd, (uint32_t)request);
     return real_ioctl ? real_ioctl(fd, request, arg) : -1;
 }
@@ -729,7 +729,7 @@ long syscall(long number, ...) {
         long trace_dirfd = va_arg(trace_args, long);
         const char *trace_path = (const char *)va_arg(trace_args, long);
         if (trace_path && strncmp(trace_path, "/dev/video", 10) == 0) {
-            fprintf(stderr, "[vSouchi/io-syscall] exported wrapper pid=%d dirfd=%ld path=%s\\n",
+            fprintf(stderr, "[vSouchi/io-syscall] exported wrapper pid=%d dirfd=%ld path=%s\n",
                     getpid(), trace_dirfd, trace_path);
         }
         va_end(trace_args);
