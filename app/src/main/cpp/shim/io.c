@@ -660,7 +660,7 @@ long syscall(long number, ...) {
     va_end(args);
 
 #ifdef SYS_getdents64
-    else if (number == SYS_getdents64) {
+    if (number == SYS_getdents64) {
         /* Raw getdents64 callers bypass the readdir()/readdir64() wrappers.
          * Rewrite active vSouchi video socket entries before callers inspect
          * d_type and discard non-character devices.
