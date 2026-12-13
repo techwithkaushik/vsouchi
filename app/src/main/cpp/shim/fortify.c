@@ -23,6 +23,21 @@ int open64(const char *pathname, int flags, ...);
 int openat(int dirfd, const char *pathname, int flags, ...);
 int openat64(int dirfd, const char *pathname, int flags, ...);
 
+/*
+ * Bionic exports __openat_2 for fortified openat() calls. Chromium imports
+ * this symbol directly, so the ordinary openat() interposer is bypassed
+ * unless the fortified entry point is intercepted as well.
+ */
+#if defined(__ANDROID__)
+int __openat_2(int dirfd, const char *pathname, int flags) {
+    if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/fortify-openat2] pid=%d dirfd=%d path=%s flags=0x%x\n",
+                getpid(), dirfd, pathname, flags);
+    }
+    return openat(dirfd, pathname, flags);
+}
+#endif
+
 #if defined(__GLIBC__) || !defined(__ANDROID__)
 int __open_2(const char *pathname, int flags) {
     return open(pathname, flags);
