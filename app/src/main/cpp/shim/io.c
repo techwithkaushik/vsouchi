@@ -421,6 +421,65 @@ int shim_intercept_openat(int dirfd, const char *pathname, int flags, mode_t mod
     return real_openat ? real_openat(dirfd, pathname, flags, mode) : -1;
 }
 
+/*
+ * Bionic's internal __openat entry can bypass the public openat interposer.
+ * Keep this hook narrowly scoped: only virtual /dev enumeration and video
+ * nodes enter the shim. All unrelated paths use a raw kernel syscall, avoiding
+ * recursion through libc's internal openat implementation.
+ */
+#if defined(__ANDROID__) && (defined(__arm__) || defined(__aarch64__))
+static long shim_raw_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+#if defined(__aarch64__)
+    register long x0 __asm__("x0") = dirfd;
+    register long x1 __asm__("x1") = (long)pathname;
+    register long x2 __asm__("x2") = flags;
+    register long x3 __asm__("x3") = mode;
+    register long x8 __asm__("x8") = __NR_openat;
+    __asm__ volatile("svc 0"
+                     : "+r"(x0)
+                     : "r"(x1), "r"(x2), "r"(x3), "r"(x8)
+                     : "memory", "cc");
+    return x0;
+#else
+    long r0 = dirfd;
+    long r1 = (long)pathname;
+    long r2 = flags;
+    long r3 = mode;
+    long nr = __NR_openat;
+    __asm__ volatile(
+        "push {r7}\\n"
+        "mov r7, %4\\n"
+        "svc 0\\n"
+        "pop {r7}"
+        : "+r"(r0)
+        : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
+        : "memory", "cc");
+    return r0;
+#endif
+}
+
+__attribute__((visibility("default")))
+int __openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+    if (pathname && (strcmp(pathname, "/dev") == 0 ||
+                     strncmp(pathname, "/dev/video", 10) == 0)) {
+        init_pointers();
+        for (int i = 0; i < g_subsystem_count; ++i) {
+            if (g_subsystems[i]->openat) {
+                int handled = 0;
+                int fd = g_subsystems[i]->openat(dirfd, pathname, flags, mode, &handled);
+                if (handled) return fd;
+            }
+        }
+    }
+    long result = shim_raw_openat(dirfd, pathname, flags, mode);
+    if (result < 0 && result >= -4095) {
+        errno = (int)-result;
+        return -1;
+    }
+    return (int)result;
+}
+#endif
+
 int openat(int dirfd, const char *pathname, int flags, ...) {
     mode_t mode = 0;
     if (flags & O_CREAT) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); }
