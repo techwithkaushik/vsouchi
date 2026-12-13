@@ -120,6 +120,7 @@ int shim_v4l2_fix_dirent(int dirfd, struct dirent *entry) {
     return 1;
 }
 
+#if defined(__GLIBC__)
 int shim_v4l2_fix_dirent64(int dirfd, struct dirent64 *entry) {
     if (!entry || !is_vdev_dirfd(dirfd)) return 0;
     if (strncmp(entry->d_name, "video", 5) != 0 ||
@@ -131,6 +132,7 @@ int shim_v4l2_fix_dirent64(int dirfd, struct dirent64 *entry) {
     entry->d_type = DT_CHR;
     return 1;
 }
+#endif
 
 static inline int is_potential_v4l2_at_path(int dirfd, const char *path) {
     if (!path) return 0;
