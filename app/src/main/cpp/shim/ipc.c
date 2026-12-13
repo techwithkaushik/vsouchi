@@ -54,11 +54,20 @@ static int open_broker_socket(const char *base_dir, const char *rel_node, const 
     init_pointers();
 
     if (real_access ? (real_access(real_path, F_OK) != 0) : (access(real_path, F_OK) != 0)) {
+        int saved = errno;
+        fprintf(stderr, "[vSouchi/ipc] access socket path failed path=%s errno=%d (%s)\\n",
+                real_path, saved, strerror(saved));
+        errno = saved;
         return -1;
     }
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        int saved = errno;
+        fprintf(stderr, "[vSouchi/ipc] socket() failed errno=%d (%s)\\n", saved, strerror(saved));
+        errno = saved;
+        return -1;
+    }
 
     struct sockaddr_un addr = { .sun_family = AF_UNIX };
     int dir_fd = -1;
@@ -92,10 +101,15 @@ static int open_broker_socket(const char *base_dir, const char *rel_node, const 
         errno = saved_err;
     }
     if (rc != 0) {
+        int saved = errno;
+        fprintf(stderr, "[vSouchi/ipc] connect failed path=%s errno=%d (%s)\\n",
+                real_path, saved, strerror(saved));
         if (real_close) real_close(fd);
         else close(fd);
+        errno = saved;
         return -1;
     }
+    fprintf(stderr, "[vSouchi/ipc] connected path=%s fd=%d\\n", real_path, fd);
 
     IpcHandshakePacket hs = {
         .magic = VSOUCHI_IPC_MAGIC,
@@ -105,6 +119,8 @@ static int open_broker_socket(const char *base_dir, const char *rel_node, const 
 
     if (safe_write(fd, &hs, sizeof(hs)) != sizeof(hs)) {
         int saved_err = errno;
+        fprintf(stderr, "[vSouchi/ipc] handshake write failed errno=%d (%s)\\n",
+                saved_err, strerror(saved_err));
         if (real_close) real_close(fd);
         else close(fd);
         errno = saved_err;
@@ -113,6 +129,7 @@ static int open_broker_socket(const char *base_dir, const char *rel_node, const 
 
     int32_t ack = 0;
     if (safe_read(fd, &ack, sizeof(int32_t)) != sizeof(int32_t) || ack != 0) {
+        fprintf(stderr, "[vSouchi/ipc] handshake ack=%d errno=%d\\n", ack, errno);
         if (ack == -EPROTO) {
             fprintf(stderr, "\n[vSouchi Error] Protocol version mismatch between libvsouchi.so and vSouchi app!\n"
                             "You are running an incompatible or outdated shim library. Please update libvsouchi.so.\n\n");
@@ -123,6 +140,7 @@ static int open_broker_socket(const char *base_dir, const char *rel_node, const 
         return -1;
     }
 
+    fprintf(stderr, "[vSouchi/ipc] handshake accepted fd=%d minor=%d\\n", fd, minor);
     return fd;
 }
 
