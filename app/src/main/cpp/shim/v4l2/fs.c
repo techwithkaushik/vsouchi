@@ -72,10 +72,46 @@ static int shim_v4l2_is_path(const char *path) {
     return 0;
 }
 
+/*
+ * opendir("/dev") is redirected to the vSouchi virtual-device directory.
+ * Resolve its DIR file descriptor through /proc so relative openat/fstatat
+ * calls made by directory enumerators are routed to the same virtual node.
+ */
+static int is_vdev_dirfd(int dirfd) {
+    if (dirfd == AT_FDCWD) return 0;
+
+    init_pointers();
+    if (!real_syscall) return 0;
+
+    char proc_path[64];
+    char target[VSOUCHI_PATH_MAX];
+    int n = snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", dirfd);
+    if (n < 0 || (size_t)n >= sizeof(proc_path)) return 0;
+
+#ifdef SYS_readlinkat
+    ssize_t len = (ssize_t)real_syscall(SYS_readlinkat, AT_FDCWD,
+                                        (long)proc_path, (long)target,
+                                        (long)(sizeof(target) - 1));
+#else
+    ssize_t len = -1;
+#endif
+    if (len < 0 || (size_t)len >= sizeof(target)) return 0;
+    target[len] = '\\0';
+
+    const char *base_dir = vsouchi_get_vdev_path();
+    return base_dir && strcmp(target, base_dir) == 0;
+}
+
 static inline int is_potential_v4l2_at_path(int dirfd, const char *path) {
     if (!path) return 0;
-    if (path[0] != '/' && dirfd != AT_FDCWD) return 0;
+    if (path[0] != '/' && dirfd != AT_FDCWD) {
+        if (!is_vdev_dirfd(dirfd)) return 0;
+    }
     return shim_v4l2_is_path(path);
+}
+
+static int is_dev_directory_path(const char *path) {
+    return path && (strcmp(path, "/dev") == 0 || strcmp(path, "/dev/") == 0);
 }
 
 static const ShimSubsystemOps kV4l2ShimOps;
@@ -235,6 +271,14 @@ static int translate_sysfs_path(const char *pathname, char *out, size_t out_size
 }
 
 static DIR *shim_v4l2_opendir(const char *name) {
+    if (name && (strcmp(name, "/dev") == 0 || strcmp(name, "/dev/") == 0)) {
+        const char *base_dir = vsouchi_get_vdev_path();
+        if (base_dir && real_opendir) {
+            DIR *vdir = real_opendir(base_dir);
+            if (vdir) return vdir;
+        }
+    }
+
     char virtual_dir[VSOUCHI_PATH_MAX];
     if (translate_sysfs_path(name, virtual_dir, sizeof(virtual_dir))) {
         return real_opendir ? real_opendir(virtual_dir) : NULL;
@@ -393,6 +437,11 @@ static int shim_v4l2_access(const char *pathname, int mode, int *handled) {
 
 static int shim_v4l2_open(const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
+        const char *base_dir = vsouchi_get_vdev_path();
+        int fd = (base_dir && real_open) ? real_open(base_dir, flags, mode) : -1;
+        if (fd >= 0) { *handled = 1; return fd; }
+    }
     if (!shim_v4l2_is_path(pathname)) return -1;
 
     char v_udev[VSOUCHI_PATH_MAX];
@@ -429,6 +478,11 @@ static int shim_v4l2_open(const char *pathname, int flags, mode_t mode, int *han
 
 static int shim_v4l2_open64(const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
+        const char *base_dir = vsouchi_get_vdev_path();
+        int fd = (base_dir && real_open64) ? real_open64(base_dir, flags, mode) : -1;
+        if (fd >= 0) { *handled = 1; return fd; }
+    }
     if (!shim_v4l2_is_path(pathname)) return -1;
 
     char v_udev[VSOUCHI_PATH_MAX];
@@ -465,6 +519,11 @@ static int shim_v4l2_open64(const char *pathname, int flags, mode_t mode, int *h
 
 static int shim_v4l2_openat(int dirfd, const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
+        const char *base_dir = vsouchi_get_vdev_path();
+        int fd = (base_dir && real_openat) ? real_openat(dirfd, base_dir, flags, mode) : -1;
+        if (fd >= 0) { *handled = 1; return fd; }
+    }
     if (!is_potential_v4l2_at_path(dirfd, pathname)) return -1;
 
     char v_udev[VSOUCHI_PATH_MAX];
@@ -501,6 +560,11 @@ static int shim_v4l2_openat(int dirfd, const char *pathname, int flags, mode_t m
 
 static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
+        const char *base_dir = vsouchi_get_vdev_path();
+        int fd = (base_dir && real_openat64) ? real_openat64(dirfd, base_dir, flags, mode) : -1;
+        if (fd >= 0) { *handled = 1; return fd; }
+    }
     if (!is_potential_v4l2_at_path(dirfd, pathname)) return -1;
 
     char v_udev[VSOUCHI_PATH_MAX];
@@ -537,6 +601,12 @@ static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t
 
 static long shim_v4l2_syscall_openat(long dirfd, const char *path, long flags, long mode, int *handled) {
     *handled = 0;
+    if (is_dev_directory_path(path) && (flags & O_DIRECTORY)) {
+        const char *base_dir = vsouchi_get_vdev_path();
+        long fd = (base_dir && real_syscall)
+            ? real_syscall(SYS_openat, dirfd, (long)base_dir, flags, mode) : -1;
+        if (fd >= 0) { *handled = 1; return fd; }
+    }
     if (!is_potential_v4l2_at_path((int)dirfd, path)) return -1;
 
     char v_udev[VSOUCHI_PATH_MAX];
