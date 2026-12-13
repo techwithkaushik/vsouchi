@@ -53,7 +53,9 @@ int (*real_fstatat64)(int dirfd, const char *pathname, struct stat64 *statbuf, i
 int (*real_access)(const char *pathname, int mode) = NULL;
 DIR *(*real_opendir)(const char *name) = NULL;
 struct dirent *(*real_readdir)(DIR *dirp) = NULL;
+#if defined(__GLIBC__)
 struct dirent64 *(*real_readdir64)(DIR *dirp) = NULL;
+#endif
 long (*real_syscall)(long number, ...) = NULL;
 int (*real_close)(int fd) = NULL;
 int (*real_ioctl)(int fd, ioctl_req_t request, ...) = NULL;
@@ -170,7 +172,9 @@ __attribute__((constructor)) void init_pointers(void) {
     real_access = dlsym(RTLD_NEXT, "access");
     real_opendir = dlsym(RTLD_NEXT, "opendir");
     real_readdir = dlsym(RTLD_NEXT, "readdir");
+    #if defined(__GLIBC__)
     real_readdir64 = dlsym(RTLD_NEXT, "readdir64");
+#endif
     real_syscall = dlsym(RTLD_NEXT, "syscall");
     real_close = dlsym(RTLD_NEXT, "close");
     real_ioctl = dlsym(RTLD_NEXT, "ioctl");
@@ -208,12 +212,14 @@ struct dirent *readdir(DIR *dirp) {
     return entry;
 }
 
+#if defined(__GLIBC__)
 struct dirent64 *readdir64(DIR *dirp) {
     init_pointers();
     struct dirent64 *entry = real_readdir64 ? real_readdir64(dirp) : NULL;
     if (entry) shim_v4l2_fix_dirent64(dirfd(dirp), entry);
     return entry;
 }
+#endif
 
 /* Stat interceptors */
 int stat(const char *pathname, struct stat *statbuf) {
