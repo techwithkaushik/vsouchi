@@ -210,6 +210,19 @@ int shim_v4l2_fix_dirent64(int dirfd, struct dirent64 *entry) {
 }
 #endif
 
+
+/* Apply the same d_type fix to raw getdents64 records. */
+int shim_v4l2_fix_dirent_name(int dirfd, const char *name, unsigned char *d_type) {
+    if (!name || !d_type || !is_vdev_dirfd(dirfd)) return 0;
+    if (strncmp(name, "video", 5) != 0 || name[5] < '0' || name[5] > '9') return 0;
+    for (const char *p = name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    if (!is_virtual_node_active(name)) return 0;
+    *d_type = DT_CHR;
+    return 1;
+}
+
 static int open_v4l2_node(const char *pathname, int flags) {
     const char *rel_node = get_rel_video_node(pathname);
     if (!rel_node) {
