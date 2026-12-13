@@ -20,6 +20,7 @@
 #include <dirent.h>
 #include "shim/internal.h"
 #include "shim/log.h"
+#include "shim/v4l2/v4l2.h"
 
 #ifdef __ANDROID__
 typedef int ioctl_req_t;
@@ -51,6 +52,8 @@ int (*real_fstatat)(int dirfd, const char *pathname, struct stat *statbuf, int f
 int (*real_fstatat64)(int dirfd, const char *pathname, struct stat64 *statbuf, int flags) = NULL;
 int (*real_access)(const char *pathname, int mode) = NULL;
 DIR *(*real_opendir)(const char *name) = NULL;
+struct dirent *(*real_readdir)(DIR *dirp) = NULL;
+struct dirent64 *(*real_readdir64)(DIR *dirp) = NULL;
 long (*real_syscall)(long number, ...) = NULL;
 int (*real_close)(int fd) = NULL;
 int (*real_ioctl)(int fd, ioctl_req_t request, ...) = NULL;
@@ -166,6 +169,8 @@ __attribute__((constructor)) void init_pointers(void) {
     real_fstatat64 = dlsym(RTLD_NEXT, "fstatat64");
     real_access = dlsym(RTLD_NEXT, "access");
     real_opendir = dlsym(RTLD_NEXT, "opendir");
+    real_readdir = dlsym(RTLD_NEXT, "readdir");
+    real_readdir64 = dlsym(RTLD_NEXT, "readdir64");
     real_syscall = dlsym(RTLD_NEXT, "syscall");
     real_close = dlsym(RTLD_NEXT, "close");
     real_ioctl = dlsym(RTLD_NEXT, "ioctl");
@@ -193,6 +198,21 @@ DIR *opendir(const char *name) {
         }
     }
     return real_opendir ? real_opendir(name) : NULL;
+}
+
+/* Rewrite virtual video socket entries before V4L2 enumerators inspect d_type. */
+struct dirent *readdir(DIR *dirp) {
+    init_pointers();
+    struct dirent *entry = real_readdir ? real_readdir(dirp) : NULL;
+    if (entry) shim_v4l2_fix_dirent(dirfd(dirp), entry);
+    return entry;
+}
+
+struct dirent64 *readdir64(DIR *dirp) {
+    init_pointers();
+    struct dirent64 *entry = real_readdir64 ? real_readdir64(dirp) : NULL;
+    if (entry) shim_v4l2_fix_dirent64(dirfd(dirp), entry);
+    return entry;
 }
 
 /* Stat interceptors */
