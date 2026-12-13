@@ -166,9 +166,13 @@ void shim_put_handle(ShimHandle *h) {
     }
 }
 
-/* Prevent Bionic's internal __openat interposer from recursing into dlsym(). */
+/*
+ * Keep this guard in zero-initialized global storage, not TLS: Bionic may
+ * enter the preloaded __openat symbol before the dynamic TLS vector is ready.
+ * Accessing a TLS variable at that stage can crash the process before main().
+ */
 #if defined(__ANDROID__)
-static __thread int g_init_pointers_active;
+static volatile int g_init_pointers_active;
 #endif
 
 __attribute__((constructor)) void init_pointers(void) {
