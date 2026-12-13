@@ -400,6 +400,10 @@ int open64(const char *pathname, int flags, ...) {
 #endif
 
 int openat(int dirfd, const char *pathname, int flags, ...) {
+    if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/io-openat] exported wrapper pid=%d dirfd=%d path=%s flags=0x%x\\n",
+                getpid(), dirfd, pathname, flags);
+    }
     init_pointers();
     mode_t mode = 0;
     if (flags & O_CREAT) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); }
@@ -647,6 +651,18 @@ int ioctl(int fd, ioctl_req_t request, ...) {
 }
 
 long syscall(long number, ...) {
+    if (number == SYS_openat) {
+        /* Log at the exported libc syscall() boundary, before subsystem dispatch. */
+        va_list trace_args;
+        va_start(trace_args, number);
+        long trace_dirfd = va_arg(trace_args, long);
+        const char *trace_path = (const char *)va_arg(trace_args, long);
+        if (trace_path && strncmp(trace_path, "/dev/video", 10) == 0) {
+            fprintf(stderr, "[vSouchi/io-syscall] exported wrapper pid=%d dirfd=%ld path=%s\\n",
+                    getpid(), trace_dirfd, trace_path);
+        }
+        va_end(trace_args);
+    }
     init_pointers();
 
     va_list args;
