@@ -427,6 +427,22 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     return shim_intercept_openat(dirfd, pathname, flags, mode);
 }
 
+/*
+ * Android Bionic's internal __openat entry point is used by some NDK-linked
+ * binaries (including Chromium) instead of the public openat symbol. Export
+ * the same entry point from the preload library so those calls pass through
+ * the virtual-device dispatcher rather than reaching the kernel directly.
+ *
+ * Bionic's internal ABI is non-variadic and carries mode_t as its fourth
+ * argument, matching the kernel openat interface.
+ */
+#if defined(__ANDROID__)
+__attribute__((visibility("default")))
+int __openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+    return shim_intercept_openat(dirfd, pathname, flags, mode);
+}
+#endif
+
 #if defined(__LP64__)
 int openat64(int dirfd, const char *pathname, int flags, ...) {
     init_pointers();
