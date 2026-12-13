@@ -102,38 +102,6 @@ static int is_vdev_dirfd(int dirfd) {
     return base_dir && strcmp(target, base_dir) == 0;
 }
 
-/*
- * The broker exposes video nodes as Unix sockets inside its private device
- * directory. Linux device enumerators commonly discard entries whose d_type
- * is not DT_CHR before calling stat/open, so present active video sockets as
- * character-device directory entries to libc callers.
- */
-int shim_v4l2_fix_dirent(int dirfd, struct dirent *entry) {
-    if (!entry || !is_vdev_dirfd(dirfd)) return 0;
-    if (strncmp(entry->d_name, "video", 5) != 0 ||
-        entry->d_name[5] < '0' || entry->d_name[5] > '9') return 0;
-    for (const char *p = entry->d_name + 5; *p; ++p) {
-        if (*p < '0' || *p > '9') return 0;
-    }
-    if (!is_virtual_node_active(entry->d_name)) return 0;
-    entry->d_type = DT_CHR;
-    return 1;
-}
-
-#if defined(__GLIBC__)
-int shim_v4l2_fix_dirent64(int dirfd, struct dirent64 *entry) {
-    if (!entry || !is_vdev_dirfd(dirfd)) return 0;
-    if (strncmp(entry->d_name, "video", 5) != 0 ||
-        entry->d_name[5] < '0' || entry->d_name[5] > '9') return 0;
-    for (const char *p = entry->d_name + 5; *p; ++p) {
-        if (*p < '0' || *p > '9') return 0;
-    }
-    if (!is_virtual_node_active(entry->d_name)) return 0;
-    entry->d_type = DT_CHR;
-    return 1;
-}
-#endif
-
 static inline int is_potential_v4l2_at_path(int dirfd, const char *path) {
     if (!path) return 0;
     if (path[0] != '/' && dirfd != AT_FDCWD) {
@@ -209,6 +177,38 @@ static int is_virtual_node_active(const char *pathname) {
 
     return (real_access ? (real_access(sock_path, F_OK) == 0) : (access(sock_path, F_OK) == 0));
 }
+
+/*
+ * The broker exposes video nodes as Unix sockets inside its private device
+ * directory. Linux device enumerators commonly discard entries whose d_type
+ * is not DT_CHR before calling stat/open, so present active video sockets as
+ * character-device directory entries to libc callers.
+ */
+int shim_v4l2_fix_dirent(int dirfd, struct dirent *entry) {
+    if (!entry || !is_vdev_dirfd(dirfd)) return 0;
+    if (strncmp(entry->d_name, "video", 5) != 0 ||
+        entry->d_name[5] < '0' || entry->d_name[5] > '9') return 0;
+    for (const char *p = entry->d_name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    if (!is_virtual_node_active(entry->d_name)) return 0;
+    entry->d_type = DT_CHR;
+    return 1;
+}
+
+#if defined(__GLIBC__)
+int shim_v4l2_fix_dirent64(int dirfd, struct dirent64 *entry) {
+    if (!entry || !is_vdev_dirfd(dirfd)) return 0;
+    if (strncmp(entry->d_name, "video", 5) != 0 ||
+        entry->d_name[5] < '0' || entry->d_name[5] > '9') return 0;
+    for (const char *p = entry->d_name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    if (!is_virtual_node_active(entry->d_name)) return 0;
+    entry->d_type = DT_CHR;
+    return 1;
+}
+#endif
 
 static int open_v4l2_node(const char *pathname, int flags) {
     const char *rel_node = get_rel_video_node(pathname);
