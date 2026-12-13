@@ -383,7 +383,7 @@ int open(const char *pathname, int flags, ...) {
     return real_open ? real_open(pathname, flags, mode) : -1;
 }
 
-#if defined(__LP64__)
+#if defined(__GLIBC__) || defined(__LP64__)
 int open64(const char *pathname, int flags, ...) {
     init_pointers();
     mode_t mode = 0;
@@ -413,7 +413,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     return real_openat ? real_openat(dirfd, pathname, flags, mode) : -1;
 }
 
-#if defined(__LP64__)
+#if defined(__GLIBC__) || defined(__LP64__)
 int openat64(int dirfd, const char *pathname, int flags, ...) {
     init_pointers();
     mode_t mode = 0;
