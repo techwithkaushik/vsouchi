@@ -515,7 +515,7 @@ static int shim_v4l2_open(const char *pathname, int flags, mode_t mode, int *han
     if (strncmp(pathname, "/dev/video", 10) == 0 || (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9')) {
         int vfd = open_v4l2_node(pathname, flags);
         int open_errno = errno;
-        fprintf(stderr, "[vSouchi/open] open broker result fd=%d errno=%d (%s) handled=%d\\n",
+        fprintf(stderr, "[vSouchi/open] open broker result fd=%d errno=%d (%s) handled=%d\n",
                 vfd, open_errno, strerror(open_errno), vfd >= 0);
         if (vfd >= 0) {
             *handled = 1;
@@ -559,7 +559,7 @@ static int shim_v4l2_open64(const char *pathname, int flags, mode_t mode, int *h
     if (strncmp(pathname, "/dev/video", 10) == 0 || (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9')) {
         int vfd = open_v4l2_node(pathname, flags);
         int open_errno = errno;
-        fprintf(stderr, "[vSouchi/open] open broker result fd=%d errno=%d (%s) handled=%d\\n",
+        fprintf(stderr, "[vSouchi/open] open broker result fd=%d errno=%d (%s) handled=%d\n",
                 vfd, open_errno, strerror(open_errno), vfd >= 0);
         if (vfd >= 0) {
             *handled = 1;
@@ -573,7 +573,7 @@ static int shim_v4l2_openat(int dirfd, const char *pathname, int flags, mode_t m
     *handled = 0;
     if (pathname && (strncmp(pathname, "/dev/video", 10) == 0 ||
                      (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9'))) {
-        fprintf(stderr, "[vSouchi/open] openat hook pid=%d dirfd=%d path=%s flags=0x%x\\n",
+        fprintf(stderr, "[vSouchi/open] openat hook pid=%d dirfd=%d path=%s flags=0x%x\n",
                 getpid(), dirfd, pathname, flags);
     }
     if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
