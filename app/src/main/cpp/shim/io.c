@@ -166,21 +166,8 @@ void shim_put_handle(ShimHandle *h) {
     }
 }
 
-/*
- * Keep this guard in zero-initialized global storage, not TLS: Bionic may
- * enter the preloaded __openat symbol before the dynamic TLS vector is ready.
- * Accessing a TLS variable at that stage can crash the process before main().
- */
-#if defined(__ANDROID__)
-static volatile int g_init_pointers_active;
-#endif
-
 __attribute__((constructor)) void init_pointers(void) {
     if (real_open) return;
-#if defined(__ANDROID__)
-    if (g_init_pointers_active) return;
-    g_init_pointers_active = 1;
-#endif
     real_open = dlsym(RTLD_NEXT, "open");
     real_open64 = dlsym(RTLD_NEXT, "open64");
     real_openat = dlsym(RTLD_NEXT, "openat");
@@ -216,9 +203,6 @@ __attribute__((constructor)) void init_pointers(void) {
     real_dup = dlsym(RTLD_NEXT, "dup");
     real_dup2 = dlsym(RTLD_NEXT, "dup2");
     real_dup3 = dlsym(RTLD_NEXT, "dup3");
-#if defined(__ANDROID__)
-    g_init_pointers_active = 0;
-#endif
 }
 
 /* Directory interceptors */
@@ -443,71 +427,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     return shim_intercept_openat(dirfd, pathname, flags, mode);
 }
 
-/*
- * Android Bionic's internal __openat entry point is used by some NDK-linked
- * binaries (including Chromium) instead of the public openat symbol. Export
- * the same entry point from the preload library so those calls pass through
- * the virtual-device dispatcher rather than reaching the kernel directly.
- *
- * Bionic's internal ABI is non-variadic and carries mode_t as its fourth
- * argument, matching the kernel openat interface.
- */
-#if defined(__ANDROID__)
-/*
- * dlsym() may itself open files while init_pointers() is resolving symbols.
- * During that narrow window, do not enter the shim dispatcher: it would
- * re-enter initialization. Issue the ARM/AArch64 openat syscall directly.
- */
-static int shim_bootstrap_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
-    long result = -ENOSYS;
-#if defined(__aarch64__)
-    register long x8 __asm__("x8") = __NR_openat;
-    register long x0 __asm__("x0") = dirfd;
-    register long x1 __asm__("x1") = (long)pathname;
-    register long x2 __asm__("x2") = flags;
-    register long x3 __asm__("x3") = mode;
-    __asm__ volatile("svc 0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x3), "r"(x8) : "memory", "cc");
-    result = x0;
-#elif defined(__arm__)
-    long nr = __NR_openat;
-    long r0 = dirfd;
-    long r1 = (long)pathname;
-    long r2 = flags;
-    long r3 = mode;
-    /*
-     * Clang reserves r7 as the frame pointer on ARM32 and rejects a
-     * register variable bound to it. Save/restore it explicitly instead.
-     */
-    __asm__ volatile(
-        "push {r7}\n"
-        "mov r7, %4\n"
-        "svc 0\n"
-        "pop {r7}"
-        : "+r"(r0)
-        : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
-        : "memory", "cc");
-    result = r0;
-#else
-    errno = ENOSYS;
-    return -1;
-#endif
-    if (result < 0 && result >= -4095) {
-        errno = (int)-result;
-        return -1;
-    }
-    return (int)result;
-}
-
-__attribute__((visibility("default")))
-int __openat(int dirfd, const char *pathname, int flags, mode_t mode) {
-#if defined(__ANDROID__)
-    if (g_init_pointers_active) {
-        return shim_bootstrap_openat(dirfd, pathname, flags, mode);
-    }
-#endif
-    return shim_intercept_openat(dirfd, pathname, flags, mode);
-}
-#endif
+/* Android private __openat interposition intentionally disabled. */
 
 #if defined(__LP64__)
 int openat64(int dirfd, const char *pathname, int flags, ...) {
