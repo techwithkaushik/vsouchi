@@ -30,6 +30,15 @@ typedef unsigned long ioctl_req_t;
 
 #define LOGI(...) SHIM_LOGI("vSouchi:ShimIO", __VA_ARGS__)
 
+/* Linux getdents64 record layout used by the raw syscall interface. */
+struct shim_linux_dirent64 {
+    unsigned long long d_ino;
+    long long d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
+
 int g_vsouchi_fds[MAX_SHIM_FDS] = {0};
 ShimHandle *g_vsouchi_handles[MAX_SHIM_FDS] = {NULL};
 int g_vsouchi_fd_flags[MAX_SHIM_FDS] = {0};
@@ -650,6 +659,33 @@ long syscall(long number, ...) {
     long a6 = va_arg(args, long);
     va_end(args);
 
+#ifdef SYS_getdents64
+    else if (number == SYS_getdents64) {
+        /* Raw getdents64 callers bypass the readdir()/readdir64() wrappers.
+         * Rewrite active vSouchi video socket entries before callers inspect
+         * d_type and discard non-character devices.
+         */
+        long count = real_syscall
+            ? real_syscall(number, a1, a2, a3, a4, a5, a6) : -1;
+        if (count > 0) {
+            char *cursor = (char *)a2;
+            long remaining = count;
+            const size_t header_size = offsetof(struct shim_linux_dirent64, d_name);
+            while (remaining >= (long)(header_size + 1)) {
+                struct shim_linux_dirent64 *entry =
+                    (struct shim_linux_dirent64 *)cursor;
+                if (entry->d_reclen < header_size + 1 ||
+                    entry->d_reclen > (unsigned short)remaining) {
+                    break;
+                }
+                shim_v4l2_fix_dirent_name((int)a1, entry->d_name, &entry->d_type);
+                cursor += entry->d_reclen;
+                remaining -= entry->d_reclen;
+            }
+        }
+        return count;
+    }
+#endif
     if (number == SYS_ioctl) {
         int fd = (int)a1;
         if (fd >= 0 && fd < 1024 && g_vsouchi_fds[fd]) {
