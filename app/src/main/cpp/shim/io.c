@@ -407,7 +407,7 @@ int open64(const char *pathname, int flags, ...) {
  */
 int shim_intercept_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
     if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
-        fprintf(stderr, "[vSouchi/openat-dispatch] pid=%d dirfd=%d path=%s flags=0x%x\\n",
+        fprintf(stderr, "[vSouchi/openat-dispatch] pid=%d dirfd=%d path=%s flags=0x%x\n",
                 getpid(), dirfd, pathname, flags);
     }
     init_pointers();
