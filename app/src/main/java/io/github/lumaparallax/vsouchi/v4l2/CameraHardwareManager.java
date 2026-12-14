@@ -12,6 +12,8 @@ import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.Build;
 import android.util.Size;
+import java.util.ArrayList;
+import java.util.List;
 import io.github.lumaparallax.vsouchi.Logger;
 
 public class CameraHardwareManager {
@@ -78,9 +80,10 @@ public class CameraHardwareManager {
             CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
             String[] cameraIds = manager.getCameraIdList();
             bridge.nativeClearCameras();
+            List<String> registeredCameraIds = new ArrayList<>();
 
-            for (int i = 0; i < cameraIds.length; i++) {
-                String cameraId = cameraIds[i];
+            for (String cameraId : cameraIds) {
+                if (registeredCameraIds.size() >= 16) break;
                 CameraCharacteristics chars = manager.getCameraCharacteristics(cameraId);
 
                 Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
@@ -176,7 +179,7 @@ public class CameraHardwareManager {
                 float focusMaxVal = hasFocus ? minFocus : 0.0f;
 
                 /* Default diopters to primary boot sensor (camera 0) */
-                if (i == 0 && cameraEngine != null && hasFocus) {
+                if (registeredCameraIds.isEmpty() && cameraEngine != null && hasFocus) {
                     cameraEngine.setMaxFocusDiopters(focusMaxVal);
                 }
 
@@ -191,10 +194,16 @@ public class CameraHardwareManager {
 
                 int[] aeFps = extractAeFpsTargets(chars);
 
-                bridge.nativeAddCamera(i, deviceName, cameraId, formats, resFmts, resWs, resHs, resFps,
+                int registeredIndex = registeredCameraIds.size();
+                bridge.nativeAddCamera(registeredIndex, deviceName, cameraId, formats, resFmts, resWs, resHs, resFps,
                         aeFps,
                         cfaVal, hasFocus, focusMaxVal, hasExposure, minExp, maxExp, orientation, hflip);
-                Logger.i(TAG, "Registered camera [" + i + "]: " + deviceName + " (ID " + cameraId + ")");
+                registeredCameraIds.add(cameraId);
+                Logger.i(TAG, "Registered camera [" + registeredIndex + "]: " + deviceName + " (ID " + cameraId + ")");
+            }
+
+            if (cameraEngine != null) {
+                cameraEngine.setAvailableCameraIds(registeredCameraIds.toArray(new String[0]));
             }
         } catch (Exception e) {
             Logger.e(TAG, "Failed to probe camera capabilities", e);
