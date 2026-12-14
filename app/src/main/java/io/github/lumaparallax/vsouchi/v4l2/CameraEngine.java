@@ -44,6 +44,7 @@ public class CameraEngine {
     private volatile String[] availablePhysicalCameraIds = new String[0];
     private String activePhysicalCameraId = "";
     private long cameraGeneration = 0;
+    private long sessionGenerationCounter = 0;
 
     public CameraEngine(Context context, V4l2Bridge bridge) {
         this.context = context;
@@ -79,6 +80,7 @@ public class CameraEngine {
         }
         targetCameraIndex = index;
         cameraGeneration++;
+        sessionGenerationCounter++;
         activePhysicalCameraId = (index < availablePhysicalCameraIds.length)
                 ? availablePhysicalCameraIds[index] : "";
 
@@ -243,14 +245,16 @@ public class CameraEngine {
 
         try {
             final CameraDevice sessionDevice = cameraDevice;
-            final long sessionGeneration = cameraGeneration;
+            final long sessionGeneration = ++sessionGenerationCounter;
+            final long cameraToken = cameraGeneration;
             CameraCaptureSession.StateCallback callback = new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession session) {
                     synchronized (CameraEngine.this) {
                         /* Do not start repeating requests if stream was stopped during session creation */
                         if (!isStreaming || cameraDevice != sessionDevice
-                                || sessionGeneration != cameraGeneration) {
+                                || sessionGeneration != sessionGenerationCounter
+                                || cameraToken != cameraGeneration) {
                             session.close();
                             return;
                         }
@@ -260,7 +264,8 @@ public class CameraEngine {
                 }
                 @Override public void onConfigureFailed(CameraCaptureSession s) {
                     synchronized (CameraEngine.this) {
-                        if (sessionGeneration != cameraGeneration || cameraDevice != sessionDevice) {
+                        if (sessionGeneration != sessionGenerationCounter || cameraToken != cameraGeneration
+                                || cameraDevice != sessionDevice) {
                             s.close();
                             return;
                         }
@@ -301,6 +306,7 @@ public class CameraEngine {
 
     public synchronized void stopStream() {
         isStreaming = false;
+        sessionGenerationCounter++;
         if (captureSession != null) {
             try {
                 captureSession.stopRepeating();
