@@ -204,7 +204,7 @@ public class CameraHardwareManager {
                             registeredPhysical = true;
                         }
                     } catch (Exception physicalError) {
-                        Logger.w(TAG, "Skipping inaccessible physical camera " + physicalId, physicalError);
+                        Logger.e(TAG, "Skipping inaccessible physical camera " + physicalId, physicalError);
                     }
                 }
 
