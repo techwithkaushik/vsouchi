@@ -43,6 +43,7 @@ public class CameraEngine {
     private volatile String[] availableCameraIds = new String[0];
     private volatile String[] availablePhysicalCameraIds = new String[0];
     private String activePhysicalCameraId = "";
+    private long cameraGeneration = 0;
 
     public CameraEngine(Context context, V4l2Bridge bridge) {
         this.context = context;
@@ -77,6 +78,7 @@ public class CameraEngine {
             return;
         }
         targetCameraIndex = index;
+        cameraGeneration++;
         activePhysicalCameraId = (index < availablePhysicalCameraIds.length)
                 ? availablePhysicalCameraIds[index] : "";
 
@@ -180,6 +182,7 @@ public class CameraEngine {
                         && targetCameraIndex < availablePhysicalCameraIds.length)
                         ? availablePhysicalCameraIds[targetCameraIndex] : "";
                 activePhysicalCameraId = physicalId;
+                final long openGeneration = cameraGeneration;
 
                 try {
                     CameraCharacteristics chars = manager.getCameraCharacteristics(cid);
@@ -195,32 +198,33 @@ public class CameraEngine {
                     @Override
                     public void onOpened(CameraDevice camera) {
                         synchronized (CameraEngine.this) {
-                            isCameraBooting = false;
-                            /* Abandon configuration if stream was stopped before hardware finished opening */
-                            if (!isStreaming) {
+                            if (openGeneration != cameraGeneration || !isStreaming) {
                                 camera.close();
                                 return;
                             }
+                            isCameraBooting = false;
                             cameraDevice = camera;
                             createSession();
                         }
                     }
                     @Override public void onDisconnected(CameraDevice c) {
                         synchronized (CameraEngine.this) {
+                            c.close();
+                            if (openGeneration != cameraGeneration) return;
                             isCameraBooting = false;
                             isStreaming = false;
                             captureSession = null;
-                            c.close();
                             if (cameraDevice == c) cameraDevice = null;
                             Logger.e(TAG, "Camera disconnected during streaming", null);
                         }
                     }
                     @Override public void onError(CameraDevice c, int e) {
                         synchronized (CameraEngine.this) {
+                            c.close();
+                            if (openGeneration != cameraGeneration) return;
                             isCameraBooting = false;
                             isStreaming = false;
                             captureSession = null;
-                            c.close();
                             if (cameraDevice == c) cameraDevice = null;
                             Logger.e(TAG, "Camera2 device error: " + e, null);
                         }
@@ -238,12 +242,15 @@ public class CameraEngine {
         if (activeSurface == null || cameraDevice == null) return;
 
         try {
+            final CameraDevice sessionDevice = cameraDevice;
+            final long sessionGeneration = cameraGeneration;
             CameraCaptureSession.StateCallback callback = new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession session) {
                     synchronized (CameraEngine.this) {
                         /* Do not start repeating requests if stream was stopped during session creation */
-                        if (!isStreaming || cameraDevice == null) {
+                        if (!isStreaming || cameraDevice != sessionDevice
+                                || sessionGeneration != cameraGeneration) {
                             session.close();
                             return;
                         }
@@ -253,6 +260,10 @@ public class CameraEngine {
                 }
                 @Override public void onConfigureFailed(CameraCaptureSession s) {
                     synchronized (CameraEngine.this) {
+                        if (sessionGeneration != cameraGeneration || cameraDevice != sessionDevice) {
+                            s.close();
+                            return;
+                        }
                         if (captureSession == s) captureSession = null;
                         isStreaming = false;
                     }
@@ -300,6 +311,7 @@ public class CameraEngine {
 
     public synchronized void destroy() {
         isStreaming = false;
+        cameraGeneration++;
 
         if (captureSession != null) {
             try { captureSession.stopRepeating(); captureSession.abortCaptures(); } catch (Exception ignored) {}
