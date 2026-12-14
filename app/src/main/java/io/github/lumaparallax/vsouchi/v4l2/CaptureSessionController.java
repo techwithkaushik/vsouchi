@@ -99,8 +99,7 @@ public class CaptureSessionController {
         if (range != null && range.getLower() > 0 && range.getUpper() >= range.getLower()) {
             minSensitivity = range.getLower();
             maxSensitivity = range.getUpper();
-            stateSensitivity = Math.max(minSensitivity,
-                    Math.min(maxSensitivity, stateSensitivity));
+            stateSensitivity = minSensitivity;
         }
     }
 
