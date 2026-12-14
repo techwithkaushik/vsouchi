@@ -234,7 +234,7 @@ void v4l2_add_camera(int index, const char* name, const char* id,
 
     snprintf(cam->name, sizeof(cam->name), "%s", name);
     snprintf(cam->camera_id, sizeof(cam->camera_id), "%s", id);
-    snprintf(cam->bus_info, sizeof(cam->bus_info), "platform:vsouchi-cam%s", id);
+    snprintf(cam->bus_info, sizeof(cam->bus_info), "platform:vsouchi-cam%d", index);
 
     uint32_t bayer_fourcc = V4L2_PIX_FMT_SRGGB16;
     const char *bayer_desc = "16-bit Bayer RGRG/GBGB";

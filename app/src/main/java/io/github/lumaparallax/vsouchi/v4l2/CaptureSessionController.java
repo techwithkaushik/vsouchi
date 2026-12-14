@@ -26,6 +26,11 @@ public class CaptureSessionController {
 
     private int stateAeMode = CaptureRequest.CONTROL_AE_MODE_ON;
     private long stateExposureTime = 15600000L;
+    private long minExposureTimeNs = 100000L;
+    private long maxExposureTimeNs = 500000000L;
+    private int minSensitivity = 100;
+    private int maxSensitivity = 1600;
+    private int stateSensitivity = 200;
     private float maxFocusDiopters = 10.0f;
 
     private int templateType = CameraDevice.TEMPLATE_RECORD;
@@ -76,9 +81,30 @@ public class CaptureSessionController {
     }
 
     public void setMaxFocusDiopters(float maxDiopters) {
-        if (maxDiopters > 0.0f) {
-            this.maxFocusDiopters = maxDiopters;
+        this.maxFocusDiopters = maxDiopters > 0.0f ? maxDiopters : 10.0f;
+    }
+
+    public void setSensorExposureRange(Range<Long> range) {
+        if (range != null && range.getLower() > 0L && range.getUpper() >= range.getLower()) {
+            minExposureTimeNs = range.getLower();
+            maxExposureTimeNs = range.getUpper();
+        } else {
+            minExposureTimeNs = 100000L;
+            maxExposureTimeNs = 500000000L;
         }
+        stateExposureTime = Math.max(minExposureTimeNs,
+                Math.min(maxExposureTimeNs, stateExposureTime));
+    }
+
+    public void setSensorSensitivityRange(Range<Integer> range) {
+        if (range != null && range.getLower() > 0 && range.getUpper() >= range.getLower()) {
+            minSensitivity = range.getLower();
+            maxSensitivity = range.getUpper();
+        } else {
+            minSensitivity = 100;
+            maxSensitivity = 1600;
+        }
+        stateSensitivity = minSensitivity;
     }
 
     public void setTemplateType(int template) {
@@ -98,8 +124,10 @@ public class CaptureSessionController {
                 stateAeMode = (value == 1) ? CaptureRequest.CONTROL_AE_MODE_OFF : CaptureRequest.CONTROL_AE_MODE_ON;
                 break;
             case V4L2_CID_EXPOSURE_ABSOLUTE:
-                // Map V4L2's 1-5000 standardized slider roughly to Android nanoseconds
-                stateExposureTime = (long) value * 100000L;
+                // V4L2 exposure absolute uses 100-microsecond units; clamp to this sensor's range.
+                long requestedNs = (long) value * 100000L;
+                stateExposureTime = Math.max(minExposureTimeNs,
+                        Math.min(maxExposureTimeNs, requestedNs));
                 break;
         }
 
@@ -124,8 +152,9 @@ public class CaptureSessionController {
             builder.set(CaptureRequest.CONTROL_AE_MODE, stateAeMode);
             if (stateAeMode == CaptureRequest.CONTROL_AE_MODE_OFF) {
                 builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, stateExposureTime);
-                // Lock ISO to prevent flicker when forcing manual exposure
-                builder.set(CaptureRequest.SENSOR_SENSITIVITY, 200);
+                // Use the selected sensor's supported ISO range instead of a fixed ISO value.
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY,
+                        Math.max(minSensitivity, Math.min(maxSensitivity, stateSensitivity)));
             }
 
             captureSession.setRepeatingRequest(builder.build(), null, backgroundHandler);
