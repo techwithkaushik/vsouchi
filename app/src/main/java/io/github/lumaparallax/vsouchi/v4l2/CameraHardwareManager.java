@@ -125,27 +125,33 @@ public class CameraHardwareManager {
                     resHs[idx] = size.getHeight();
                     long minDuration = map.getOutputMinFrameDuration(fmt, size);
                     long stallDuration = map.getOutputStallDuration(fmt, size);
-                    long duration = Math.max(minDuration, stallDuration);
-                    resFps[idx] = duration > 0 ? (int) Math.min(120, 1_000_000_000L / duration) : 30;
+                    long totalDuration = minDuration + stallDuration;
+                    resFps[idx] = totalDuration > 0
+                            ? (int) Math.max(1, Math.round(1_000_000_000.0 / totalDuration)) : 30;
                     idx++;
                 }
             }
 
-            bridge.nativeRegisterCamera(logicalCameraId, physicalCameraId, deviceName,
-                    facing != null ? facing : CameraCharacteristics.LENS_FACING_BACK,
-                    chars.get(CameraCharacteristics.SENSOR_ORIENTATION) != null
-                            ? chars.get(CameraCharacteristics.SENSOR_ORIENTATION) : 0,
-                    cfaVal,
-                    chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) != null
-                            ? chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) : 0f,
-                    chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) != null
-                            ? chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE).getLower() : 0L,
-                    chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) != null
-                            ? chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE).getUpper() : 0L,
-                    extractAeFpsTargets(chars), resFmts, resWs, resHs, resFps);
+            Float minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+            boolean hasFocus = minFocus != null && minFocus > 0.0f;
+            float focusMax = hasFocus ? minFocus : 0.0f;
+            android.util.Range<Long> exposureRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+            boolean hasExposure = exposureRange != null;
+            long minExposure = hasExposure ? exposureRange.getLower() : 0;
+            long maxExposure = hasExposure ? exposureRange.getUpper() : 0;
+            Integer sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            int orientation = sensorOrientation != null ? sensorOrientation : 0;
+            int hflip = facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT ? 1 : 0;
+
+            bridge.nativeAddCamera(index, deviceName, logicalCameraId, formats, resFmts, resWs, resHs, resFps,
+                    extractAeFpsTargets(chars), cfaVal, hasFocus, focusMax, hasExposure,
+                    minExposure, maxExposure, orientation, hflip);
+            Logger.i(TAG, "Registered camera input [" + index + "]: " + deviceName
+                    + " (logical=" + logicalCameraId + ", physical="
+                    + (physicalCameraId == null ? "" : physicalCameraId) + ")");
             return true;
         } catch (Exception e) {
-            Logger.w(TAG, "Skipping unsupported camera route " + physicalCameraId, e);
+            Logger.e(TAG, "Could not register camera route " + logicalCameraId + "/" + physicalCameraId, e);
             return false;
         }
     }
@@ -187,9 +193,8 @@ public class CameraHardwareManager {
                 for (String physicalId : physicalIds) {
                     if (logicalRoutes.size() >= MAX_REGISTERED_CAMERAS) break;
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) break;
-                    // Physical IDs are queryable through CameraManager. On API 28 they are
-                    // also standalone IDs; from API 29 the manager exposes characteristics
-                    // for physical-only IDs belonging to a logical multi-camera.
+                    // CameraManager exposes physical characteristics from API 29. On API 28,
+                    // physical IDs are also standalone IDs and can be queried through it.
                     CameraCharacteristics physicalChars = manager.getCameraCharacteristics(physicalId);
                     int nextIndex = logicalRoutes.size();
                     if (registerCamera(physicalChars, cameraId, physicalId, nextIndex, brand)) {
