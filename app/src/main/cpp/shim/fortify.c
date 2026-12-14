@@ -13,12 +13,31 @@
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include "shim/internal.h"
 
 // Forward declarations of the intercepted routines implemented in shim/io.c
 int open(const char *pathname, int flags, ...);
 int open64(const char *pathname, int flags, ...);
 int openat(int dirfd, const char *pathname, int flags, ...);
 int openat64(int dirfd, const char *pathname, int flags, ...);
+
+/*
+ * Bionic exports __openat_2 for fortified openat() calls. Chromium imports
+ * this symbol directly, so the ordinary openat() interposer is bypassed
+ * unless the fortified entry point is intercepted as well.
+ */
+#if defined(__ANDROID__)
+int __openat_2(int dirfd, const char *pathname, int flags) {
+    if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/fortify-openat2] pid=%d dirfd=%d path=%s flags=0x%x\n",
+                getpid(), dirfd, pathname, flags);
+    }
+    return shim_intercept_openat(dirfd, pathname, flags, 0);
+}
+#endif
 
 #if defined(__GLIBC__) || !defined(__ANDROID__)
 int __open_2(const char *pathname, int flags) {
@@ -34,6 +53,10 @@ int __openat_2(int dirfd, const char *pathname, int flags) {
 }
 
 int __openat64_2(int dirfd, const char *pathname, int flags) {
+    if (pathname && __builtin_strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/fortify-openat64] pid=%d dirfd=%d path=%s flags=0x%x\\n",
+                getpid(), dirfd, pathname, flags);
+    }
     return openat64(dirfd, pathname, flags);
 }
 #endif

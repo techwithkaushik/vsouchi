@@ -10,6 +10,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
 
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -96,7 +97,7 @@ static int is_vdev_dirfd(int dirfd) {
     ssize_t len = -1;
 #endif
     if (len < 0 || (size_t)len >= sizeof(target)) return 0;
-    target[len] = '\\0';
+    target[len] = '\0';
 
     const char *base_dir = vsouchi_get_vdev_path();
     return base_dir && strcmp(target, base_dir) == 0;
@@ -176,6 +177,51 @@ static int is_virtual_node_active(const char *pathname) {
     }
 
     return (real_access ? (real_access(sock_path, F_OK) == 0) : (access(sock_path, F_OK) == 0));
+}
+
+/*
+ * The broker exposes video nodes as Unix sockets inside its private device
+ * directory. Linux device enumerators commonly discard entries whose d_type
+ * is not DT_CHR before calling stat/open, so present active video sockets as
+ * character-device directory entries to libc callers.
+ */
+int shim_v4l2_fix_dirent(int dirfd, struct dirent *entry) {
+    if (!entry || !is_vdev_dirfd(dirfd)) return 0;
+    if (strncmp(entry->d_name, "video", 5) != 0 ||
+        entry->d_name[5] < '0' || entry->d_name[5] > '9') return 0;
+    for (const char *p = entry->d_name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    if (!is_virtual_node_active(entry->d_name)) return 0;
+    entry->d_type = DT_CHR;
+    return 1;
+}
+
+#if defined(__GLIBC__)
+int shim_v4l2_fix_dirent64(int dirfd, struct dirent64 *entry) {
+    if (!entry || !is_vdev_dirfd(dirfd)) return 0;
+    if (strncmp(entry->d_name, "video", 5) != 0 ||
+        entry->d_name[5] < '0' || entry->d_name[5] > '9') return 0;
+    for (const char *p = entry->d_name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    if (!is_virtual_node_active(entry->d_name)) return 0;
+    entry->d_type = DT_CHR;
+    return 1;
+}
+#endif
+
+
+/* Apply the same d_type fix to raw getdents64 records. */
+int shim_v4l2_fix_dirent_name(int dirfd, const char *name, unsigned char *d_type) {
+    if (!name || !d_type || !is_vdev_dirfd(dirfd)) return 0;
+    if (strncmp(name, "video", 5) != 0 || name[5] < '0' || name[5] > '9') return 0;
+    for (const char *p = name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    if (!is_virtual_node_active(name)) return 0;
+    *d_type = DT_CHR;
+    return 1;
 }
 
 static int open_v4l2_node(const char *pathname, int flags) {
@@ -468,6 +514,9 @@ static int shim_v4l2_open(const char *pathname, int flags, mode_t mode, int *han
 
     if (strncmp(pathname, "/dev/video", 10) == 0 || (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9')) {
         int vfd = open_v4l2_node(pathname, flags);
+        int open_errno = errno;
+        fprintf(stderr, "[vSouchi/open] open broker result fd=%d errno=%d (%s) handled=%d\n",
+                vfd, open_errno, strerror(open_errno), vfd >= 0);
         if (vfd >= 0) {
             *handled = 1;
             return vfd;
@@ -509,6 +558,9 @@ static int shim_v4l2_open64(const char *pathname, int flags, mode_t mode, int *h
 
     if (strncmp(pathname, "/dev/video", 10) == 0 || (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9')) {
         int vfd = open_v4l2_node(pathname, flags);
+        int open_errno = errno;
+        fprintf(stderr, "[vSouchi/open] open broker result fd=%d errno=%d (%s) handled=%d\n",
+                vfd, open_errno, strerror(open_errno), vfd >= 0);
         if (vfd >= 0) {
             *handled = 1;
             return vfd;
@@ -519,6 +571,11 @@ static int shim_v4l2_open64(const char *pathname, int flags, mode_t mode, int *h
 
 static int shim_v4l2_openat(int dirfd, const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (pathname && (strncmp(pathname, "/dev/video", 10) == 0 ||
+                     (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9'))) {
+        fprintf(stderr, "[vSouchi/open] openat hook pid=%d dirfd=%d path=%s flags=0x%x\n",
+                getpid(), dirfd, pathname, flags);
+    }
     if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
         const char *base_dir = vsouchi_get_vdev_path();
         int fd = (base_dir && real_openat) ? real_openat(dirfd, base_dir, flags, mode) : -1;
@@ -560,6 +617,10 @@ static int shim_v4l2_openat(int dirfd, const char *pathname, int flags, mode_t m
 
 static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t mode, int *handled) {
     *handled = 0;
+    if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/openat64] hook pid=%d dirfd=%d path=%s flags=0x%x\\n",
+                getpid(), dirfd, pathname, flags);
+    }
     if (is_dev_directory_path(pathname) && (flags & O_DIRECTORY)) {
         const char *base_dir = vsouchi_get_vdev_path();
         int fd = (base_dir && real_openat64) ? real_openat64(dirfd, base_dir, flags, mode) : -1;
@@ -591,6 +652,9 @@ static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t
 
     if (strncmp(pathname, "/dev/video", 10) == 0 || (strncmp(pathname, "video", 5) == 0 && pathname[5] >= '0' && pathname[5] <= '9')) {
         int vfd = open_v4l2_node(pathname, flags);
+        int open_errno = errno;
+        fprintf(stderr, "[vSouchi/openat64] broker result fd=%d errno=%d (%s)\\n",
+                vfd, open_errno, strerror(open_errno));
         if (vfd >= 0) {
             *handled = 1;
             return vfd;
@@ -601,6 +665,10 @@ static int shim_v4l2_openat64(int dirfd, const char *pathname, int flags, mode_t
 
 static long shim_v4l2_syscall_openat(long dirfd, const char *path, long flags, long mode, int *handled) {
     *handled = 0;
+    if (path && strncmp(path, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/syscall-openat] hook pid=%d dirfd=%ld path=%s flags=0x%lx\\n",
+                getpid(), dirfd, path, flags);
+    }
     if (is_dev_directory_path(path) && (flags & O_DIRECTORY)) {
         const char *base_dir = vsouchi_get_vdev_path();
         long fd = (base_dir && real_syscall)
@@ -633,6 +701,9 @@ static long shim_v4l2_syscall_openat(long dirfd, const char *path, long flags, l
 
     if (strncmp(path, "/dev/video", 10) == 0 || (strncmp(path, "video", 5) == 0 && path[5] >= '0' && path[5] <= '9')) {
         int vfd = open_v4l2_node(path, (int)flags);
+        int open_errno = errno;
+        fprintf(stderr, "[vSouchi/syscall-openat] broker result fd=%d errno=%d (%s)\\n",
+                vfd, open_errno, strerror(open_errno));
         if (vfd >= 0) {
             *handled = 1;
             return vfd;

@@ -56,6 +56,7 @@ extern ShimHandle *g_vsouchi_handles[MAX_SHIM_FDS];
 extern int g_vsouchi_fd_flags[MAX_SHIM_FDS];
 
 int shim_register_subsystem(const ShimSubsystemOps *ops);
+int shim_intercept_openat(int dirfd, const char *pathname, int flags, mode_t mode);
 int shim_fd_has_event(int fd);
 
 ShimHandle *shim_get_handle(int fd);

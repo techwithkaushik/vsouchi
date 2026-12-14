@@ -20,6 +20,7 @@
 #include <dirent.h>
 #include "shim/internal.h"
 #include "shim/log.h"
+#include "shim/v4l2/v4l2.h"
 
 #ifdef __ANDROID__
 typedef int ioctl_req_t;
@@ -28,6 +29,15 @@ typedef unsigned long ioctl_req_t;
 #endif
 
 #define LOGI(...) SHIM_LOGI("vSouchi:ShimIO", __VA_ARGS__)
+
+/* Linux getdents64 record layout used by the raw syscall interface. */
+struct shim_linux_dirent64 {
+    unsigned long long d_ino;
+    long long d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
 
 int g_vsouchi_fds[MAX_SHIM_FDS] = {0};
 ShimHandle *g_vsouchi_handles[MAX_SHIM_FDS] = {NULL};
@@ -51,6 +61,12 @@ int (*real_fstatat)(int dirfd, const char *pathname, struct stat *statbuf, int f
 int (*real_fstatat64)(int dirfd, const char *pathname, struct stat64 *statbuf, int flags) = NULL;
 int (*real_access)(const char *pathname, int mode) = NULL;
 DIR *(*real_opendir)(const char *name) = NULL;
+#if !defined(__GLIBC__) || defined(__LP64__)
+struct dirent *(*real_readdir)(DIR *dirp) = NULL;
+#endif
+#if defined(__GLIBC__)
+struct dirent64 *(*real_readdir64)(DIR *dirp) = NULL;
+#endif
 long (*real_syscall)(long number, ...) = NULL;
 int (*real_close)(int fd) = NULL;
 int (*real_ioctl)(int fd, ioctl_req_t request, ...) = NULL;
@@ -166,6 +182,12 @@ __attribute__((constructor)) void init_pointers(void) {
     real_fstatat64 = dlsym(RTLD_NEXT, "fstatat64");
     real_access = dlsym(RTLD_NEXT, "access");
     real_opendir = dlsym(RTLD_NEXT, "opendir");
+#if !defined(__GLIBC__) || defined(__LP64__)
+    real_readdir = dlsym(RTLD_NEXT, "readdir");
+#endif
+#if defined(__GLIBC__)
+    real_readdir64 = dlsym(RTLD_NEXT, "readdir64");
+#endif
     real_syscall = dlsym(RTLD_NEXT, "syscall");
     real_close = dlsym(RTLD_NEXT, "close");
     real_ioctl = dlsym(RTLD_NEXT, "ioctl");
@@ -194,6 +216,30 @@ DIR *opendir(const char *name) {
     }
     return real_opendir ? real_opendir(name) : NULL;
 }
+
+/* Rewrite virtual video socket entries before V4L2 enumerators inspect d_type. */
+#if !defined(__GLIBC__) || defined(__LP64__)
+struct dirent *readdir(DIR *dirp) {
+    init_pointers();
+    struct dirent *entry = real_readdir ? real_readdir(dirp) : NULL;
+    if (entry) shim_v4l2_fix_dirent(dirfd(dirp), entry);
+    return entry;
+}
+#endif
+
+#if defined(__GLIBC__)
+/*
+ * On 32-bit glibc with large-file support, readdir is redirected to the
+ * readdir64 symbol. Defining both wrappers emits the same symbol twice.
+ * The readdir64 wrapper therefore also covers readdir callers on that ABI.
+ */
+struct dirent64 *readdir64(DIR *dirp) {
+    init_pointers();
+    struct dirent64 *entry = real_readdir64 ? real_readdir64(dirp) : NULL;
+    if (entry) shim_v4l2_fix_dirent64(dirfd(dirp), entry);
+    return entry;
+}
+#endif
 
 /* Stat interceptors */
 int stat(const char *pathname, struct stat *statbuf) {
@@ -353,10 +399,18 @@ int open64(const char *pathname, int flags, ...) {
 }
 #endif
 
-int openat(int dirfd, const char *pathname, int flags, ...) {
+/*
+ * Shared non-variadic openat dispatcher. Fortified Bionic entry points must
+ * call this directly: calling the public openat() symbol from inside the
+ * preload DSO can be rebound by the Android linker to libc and skip the
+ * subsystem hooks.
+ */
+int shim_intercept_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+    if (pathname && strncmp(pathname, "/dev/video", 10) == 0) {
+        fprintf(stderr, "[vSouchi/openat-dispatch] pid=%d dirfd=%d path=%s flags=0x%x\n",
+                getpid(), dirfd, pathname, flags);
+    }
     init_pointers();
-    mode_t mode = 0;
-    if (flags & O_CREAT) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); }
     for (int i = 0; i < g_subsystem_count; i++) {
         if (g_subsystems[i]->openat) {
             int handled = 0;
@@ -366,6 +420,73 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     }
     return real_openat ? real_openat(dirfd, pathname, flags, mode) : -1;
 }
+
+/*
+ * Bionic's internal __openat entry can bypass the public openat interposer.
+ * Keep this hook narrowly scoped: only virtual /dev enumeration and video
+ * nodes enter the shim. All unrelated paths use a raw kernel syscall, avoiding
+ * recursion through libc's internal openat implementation.
+ */
+#if defined(__ANDROID__) && (defined(__arm__) || defined(__aarch64__))
+static long shim_raw_openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+#if defined(__aarch64__)
+    register long x0 __asm__("x0") = dirfd;
+    register long x1 __asm__("x1") = (long)pathname;
+    register long x2 __asm__("x2") = flags;
+    register long x3 __asm__("x3") = mode;
+    register long x8 __asm__("x8") = __NR_openat;
+    __asm__ volatile("svc 0"
+                     : "+r"(x0)
+                     : "r"(x1), "r"(x2), "r"(x3), "r"(x8)
+                     : "memory", "cc");
+    return x0;
+#else
+    long r0 = dirfd;
+    long r1 = (long)pathname;
+    long r2 = flags;
+    long r3 = mode;
+    long nr = __NR_openat;
+    __asm__ volatile(
+        "push {r7}\n"
+        "mov r7, %4\n"
+        "svc 0\n"
+        "pop {r7}"
+        : "+r"(r0)
+        : "r"(r1), "r"(r2), "r"(r3), "r"(nr)
+        : "memory", "cc");
+    return r0;
+#endif
+}
+
+__attribute__((visibility("default")))
+int __openat(int dirfd, const char *pathname, int flags, mode_t mode) {
+    if (pathname && (strcmp(pathname, "/dev") == 0 ||
+                     strncmp(pathname, "/dev/video", 10) == 0)) {
+        init_pointers();
+        for (int i = 0; i < g_subsystem_count; ++i) {
+            if (g_subsystems[i]->openat) {
+                int handled = 0;
+                int fd = g_subsystems[i]->openat(dirfd, pathname, flags, mode, &handled);
+                if (handled) return fd;
+            }
+        }
+    }
+    long result = shim_raw_openat(dirfd, pathname, flags, mode);
+    if (result < 0 && result >= -4095) {
+        errno = (int)-result;
+        return -1;
+    }
+    return (int)result;
+}
+#endif
+
+int openat(int dirfd, const char *pathname, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list args; va_start(args, flags); mode = va_arg(args, int); va_end(args); }
+    return shim_intercept_openat(dirfd, pathname, flags, mode);
+}
+
+/* Android private __openat interposition intentionally disabled. */
 
 #if defined(__LP64__)
 int openat64(int dirfd, const char *pathname, int flags, ...) {
@@ -584,23 +705,35 @@ int ioctl(int fd, ioctl_req_t request, ...) {
         if (ops && ops->handle_ioctl) {
             int result = ops->handle_ioctl(fd, (int)request, arg);
             if (result < 0) {
-                fprintf(stderr, "[vSouchi/ioctl] handled fd=%d request=0x%08x subsystem=%s result=%d errno=%d\\n",
+                fprintf(stderr, "[vSouchi/ioctl] handled fd=%d request=0x%08x subsystem=%s result=%d errno=%d\n",
                         fd, (uint32_t)request, subsystem, result, errno);
             }
             return result;
         }
-        fprintf(stderr, "[vSouchi/ioctl] tracked fd=%d request=0x%08x but no handler\\n",
+        fprintf(stderr, "[vSouchi/ioctl] tracked fd=%d request=0x%08x but no handler\n",
                 fd, (uint32_t)request);
         errno = ENOTTY;
         return -1;
     }
 
-    fprintf(stderr, "[vSouchi/ioctl] UNTRACKED fd=%d request=0x%08x; forwarding to kernel\\n",
+    fprintf(stderr, "[vSouchi/ioctl] UNTRACKED fd=%d request=0x%08x; forwarding to kernel\n",
             fd, (uint32_t)request);
     return real_ioctl ? real_ioctl(fd, request, arg) : -1;
 }
 
 long syscall(long number, ...) {
+    if (number == SYS_openat) {
+        /* Log at the exported libc syscall() boundary, before subsystem dispatch. */
+        va_list trace_args;
+        va_start(trace_args, number);
+        long trace_dirfd = va_arg(trace_args, long);
+        const char *trace_path = (const char *)va_arg(trace_args, long);
+        if (trace_path && strncmp(trace_path, "/dev/video", 10) == 0) {
+            fprintf(stderr, "[vSouchi/io-syscall] exported wrapper pid=%d dirfd=%ld path=%s\n",
+                    getpid(), trace_dirfd, trace_path);
+        }
+        va_end(trace_args);
+    }
     init_pointers();
 
     va_list args;
@@ -613,6 +746,44 @@ long syscall(long number, ...) {
     long a6 = va_arg(args, long);
     va_end(args);
 
+#ifdef SYS_openat
+    /* Chromium may call openat through the exported syscall() API instead
+     * of the openat()/__openat_2 libc entry points. Route that path through
+     * the same virtual-device dispatcher before forwarding to the kernel.
+     */
+    if (number == SYS_openat) {
+        return (long)shim_intercept_openat(
+            (int)a1, (const char *)a2, (int)a3, (mode_t)a4);
+    }
+#endif
+
+#ifdef SYS_getdents64
+    if (number == SYS_getdents64) {
+        /* Raw getdents64 callers bypass the readdir()/readdir64() wrappers.
+         * Rewrite active vSouchi video socket entries before callers inspect
+         * d_type and discard non-character devices.
+         */
+        long count = real_syscall
+            ? real_syscall(number, a1, a2, a3, a4, a5, a6) : -1;
+        if (count > 0) {
+            char *cursor = (char *)a2;
+            long remaining = count;
+            const size_t header_size = offsetof(struct shim_linux_dirent64, d_name);
+            while (remaining >= (long)(header_size + 1)) {
+                struct shim_linux_dirent64 *entry =
+                    (struct shim_linux_dirent64 *)cursor;
+                if (entry->d_reclen < header_size + 1 ||
+                    (long)entry->d_reclen > remaining) {
+                    break;
+                }
+                shim_v4l2_fix_dirent_name((int)a1, entry->d_name, &entry->d_type);
+                cursor += entry->d_reclen;
+                remaining -= entry->d_reclen;
+            }
+        }
+        return count;
+    }
+#endif
     if (number == SYS_ioctl) {
         int fd = (int)a1;
         if (fd >= 0 && fd < 1024 && g_vsouchi_fds[fd]) {
