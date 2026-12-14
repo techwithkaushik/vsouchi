@@ -195,12 +195,16 @@ public class CameraHardwareManager {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) break;
                     // CameraManager exposes physical characteristics from API 29. On API 28,
                     // physical IDs are also standalone IDs and can be queried through it.
-                    CameraCharacteristics physicalChars = manager.getCameraCharacteristics(physicalId);
-                    int nextIndex = logicalRoutes.size();
-                    if (registerCamera(physicalChars, cameraId, physicalId, nextIndex, brand)) {
-                        logicalRoutes.add(cameraId);
-                        physicalRoutes.add(physicalId);
-                        registeredPhysical = true;
+                    try {
+                        CameraCharacteristics physicalChars = manager.getCameraCharacteristics(physicalId);
+                        int nextIndex = logicalRoutes.size();
+                        if (registerCamera(physicalChars, cameraId, physicalId, nextIndex, brand)) {
+                            logicalRoutes.add(cameraId);
+                            physicalRoutes.add(physicalId);
+                            registeredPhysical = true;
+                        }
+                    } catch (Exception physicalError) {
+                        Logger.w(TAG, "Skipping inaccessible physical camera " + physicalId, physicalError);
                     }
                 }
 
