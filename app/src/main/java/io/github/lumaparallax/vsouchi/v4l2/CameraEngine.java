@@ -187,14 +187,25 @@ public class CameraEngine {
                 final long openGeneration = cameraGeneration;
 
                 try {
-                    CameraCharacteristics chars = manager.getCameraCharacteristics(cid);
+                    // Query the selected physical lens where supported, not only its logical parent.
+                    String characteristicsId = !physicalId.isEmpty() ? physicalId : cid;
+                    CameraCharacteristics chars = manager.getCameraCharacteristics(characteristicsId);
                     Float minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-                    if (minFocus != null && minFocus > 0.0f) {
-                        setMaxFocusDiopters(minFocus);
-                    }
+                    setMaxFocusDiopters(minFocus != null ? minFocus : 0.0f);
+
                     Range<Integer>[] ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
                     sessionController.setAvailableFpsRanges(ranges);
-                } catch (Exception ignored) {}
+                    sessionController.setSensorExposureRange(
+                            chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE));
+                    sessionController.setSensorSensitivityRange(
+                            chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE));
+                } catch (Exception capabilityError) {
+                    // Keep safe defaults if a vendor cannot expose physical-lens characteristics.
+                    setMaxFocusDiopters(0.0f);
+                    sessionController.setSensorExposureRange(null);
+                    sessionController.setSensorSensitivityRange(null);
+                    Logger.e(TAG, "Could not read selected camera controls; using safe defaults", capabilityError);
+                }
 
                 manager.openCamera(cid, new CameraDevice.StateCallback() {
                     @Override
