@@ -9,11 +9,15 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.*;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Range;
 import android.view.Surface;
 import java.util.Arrays;
+import java.util.Collections;
 import io.github.lumaparallax.vsouchi.Logger;
 
 public class CameraEngine {
@@ -37,6 +41,8 @@ public class CameraEngine {
     private int activeFormat = ImageFormat.YUV_420_888;
     private int targetCameraIndex = 0;
     private volatile String[] availableCameraIds = new String[0];
+    private volatile String[] availablePhysicalCameraIds = new String[0];
+    private String activePhysicalCameraId = "";
 
     public CameraEngine(Context context, V4l2Bridge bridge) {
         this.context = context;
@@ -49,7 +55,16 @@ public class CameraEngine {
     }
 
     public synchronized void setAvailableCameraIds(String[] cameraIds) {
-        availableCameraIds = (cameraIds != null) ? cameraIds.clone() : new String[0];
+        setAvailableCameraRoutes(cameraIds, null);
+    }
+
+    /**
+     * Registers logical Camera2 IDs and optional physical IDs in the same order as V4L2 inputs.
+     * A physical ID is opened through its logical parent and routed at the output surface.
+     */
+    public synchronized void setAvailableCameraRoutes(String[] logicalIds, String[] physicalIds) {
+        availableCameraIds = (logicalIds != null) ? logicalIds.clone() : new String[0];
+        availablePhysicalCameraIds = (physicalIds != null) ? physicalIds.clone() : new String[0];
         if (targetCameraIndex >= availableCameraIds.length) {
             targetCameraIndex = 0;
         }
@@ -57,7 +72,13 @@ public class CameraEngine {
 
     public synchronized void switchCamera(int index) {
         if (targetCameraIndex == index) return;
+        if (index < 0 || index >= availableCameraIds.length) {
+            Logger.e(TAG, "Ignoring invalid camera input index: " + index, null);
+            return;
+        }
         targetCameraIndex = index;
+        activePhysicalCameraId = (index < availablePhysicalCameraIds.length)
+                ? availablePhysicalCameraIds[index] : "";
 
         /* Enforce sequential teardown before booting the next lens to avoid ISP lockups */
         if (captureSession != null) {
@@ -155,6 +176,10 @@ public class CameraEngine {
                 String cid = (targetCameraIndex >= 0 && targetCameraIndex < ids.length)
                         ? ids[targetCameraIndex]
                         : ids[0];
+                final String physicalId = (targetCameraIndex >= 0
+                        && targetCameraIndex < availablePhysicalCameraIds.length)
+                        ? availablePhysicalCameraIds[targetCameraIndex] : "";
+                activePhysicalCameraId = physicalId;
 
                 try {
                     CameraCharacteristics chars = manager.getCameraCharacteristics(cid);
@@ -213,7 +238,7 @@ public class CameraEngine {
         if (activeSurface == null || cameraDevice == null) return;
 
         try {
-            cameraDevice.createCaptureSession(Arrays.asList(activeSurface), new CameraCaptureSession.StateCallback() {
+            CameraCaptureSession.StateCallback callback = new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession session) {
                     synchronized (CameraEngine.this) {
@@ -234,7 +259,23 @@ public class CameraEngine {
                     s.close();
                     Logger.e(TAG, "Hardware REJECTED the capture session!", null);
                 }
-            }, backgroundHandler);
+            };
+
+            if (activePhysicalCameraId != null && !activePhysicalCameraId.isEmpty()) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    throw new UnsupportedOperationException("Physical camera routing requires Android 9/API 28");
+                }
+                OutputConfiguration output = new OutputConfiguration(activeSurface);
+                output.setPhysicalCameraId(activePhysicalCameraId);
+                SessionConfiguration config = new SessionConfiguration(
+                        SessionConfiguration.SESSION_REGULAR,
+                        Collections.singletonList(output),
+                        command -> backgroundHandler.post(command),
+                        callback);
+                cameraDevice.createCaptureSession(config);
+            } else {
+                cameraDevice.createCaptureSession(Arrays.asList(activeSurface), callback, backgroundHandler);
+            }
         } catch (Exception e) {
             isStreaming = false;
             Logger.e(TAG, "Session creation failed", e);
