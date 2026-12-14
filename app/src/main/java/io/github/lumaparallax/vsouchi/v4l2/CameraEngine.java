@@ -36,6 +36,7 @@ public class CameraEngine {
     private int activeFps = 30;
     private int activeFormat = ImageFormat.YUV_420_888;
     private int targetCameraIndex = 0;
+    private volatile String[] availableCameraIds = new String[0];
 
     public CameraEngine(Context context, V4l2Bridge bridge) {
         this.context = context;
@@ -45,6 +46,13 @@ public class CameraEngine {
 
     public void setMaxFocusDiopters(float maxDiopters) {
         sessionController.setMaxFocusDiopters(maxDiopters);
+    }
+
+    public synchronized void setAvailableCameraIds(String[] cameraIds) {
+        availableCameraIds = (cameraIds != null) ? cameraIds.clone() : new String[0];
+        if (targetCameraIndex >= availableCameraIds.length) {
+            targetCameraIndex = 0;
+        }
     }
 
     public synchronized void switchCamera(int index) {
@@ -141,7 +149,9 @@ public class CameraEngine {
             isCameraBooting = true;
             try {
                 CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
-                String[] ids = manager.getCameraIdList();
+                String[] ids = availableCameraIds;
+                if (ids.length == 0) ids = manager.getCameraIdList();
+                if (ids.length == 0) throw new IllegalStateException("No usable Camera2 devices found");
                 String cid = (targetCameraIndex >= 0 && targetCameraIndex < ids.length)
                         ? ids[targetCameraIndex]
                         : ids[0];
