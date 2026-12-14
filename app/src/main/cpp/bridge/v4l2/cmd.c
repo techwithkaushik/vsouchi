@@ -351,7 +351,8 @@ static int is_control_available(const V4l2ControlDescriptor *desc) {
 
 static const V4l2ControlDescriptor *find_control_descriptor(uint32_t ctrl_id) {
     for (size_t i = 0; i < CONTROL_DESCRIPTOR_COUNT; i++) {
-        if (kControlDescriptors[i].id == ctrl_id) {
+        if (kControlDescriptors[i].id == ctrl_id &&
+            is_control_available(&kControlDescriptors[i])) {
             return &kControlDescriptors[i];
         }
     }
