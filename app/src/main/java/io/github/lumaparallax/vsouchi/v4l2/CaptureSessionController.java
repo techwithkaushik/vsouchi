@@ -81,26 +81,30 @@ public class CaptureSessionController {
     }
 
     public void setMaxFocusDiopters(float maxDiopters) {
-        if (maxDiopters > 0.0f) {
-            this.maxFocusDiopters = maxDiopters;
-        }
+        this.maxFocusDiopters = maxDiopters > 0.0f ? maxDiopters : 10.0f;
     }
 
     public void setSensorExposureRange(Range<Long> range) {
         if (range != null && range.getLower() > 0L && range.getUpper() >= range.getLower()) {
             minExposureTimeNs = range.getLower();
             maxExposureTimeNs = range.getUpper();
-            stateExposureTime = Math.max(minExposureTimeNs,
-                    Math.min(maxExposureTimeNs, stateExposureTime));
+        } else {
+            minExposureTimeNs = 100000L;
+            maxExposureTimeNs = 500000000L;
         }
+        stateExposureTime = Math.max(minExposureTimeNs,
+                Math.min(maxExposureTimeNs, stateExposureTime));
     }
 
     public void setSensorSensitivityRange(Range<Integer> range) {
         if (range != null && range.getLower() > 0 && range.getUpper() >= range.getLower()) {
             minSensitivity = range.getLower();
             maxSensitivity = range.getUpper();
-            stateSensitivity = minSensitivity;
+        } else {
+            minSensitivity = 100;
+            maxSensitivity = 1600;
         }
+        stateSensitivity = minSensitivity;
     }
 
     public void setTemplateType(int template) {
