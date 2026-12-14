@@ -24,20 +24,23 @@ belonging to a logical multi-camera are not registered independently.
 
 ## Camera discovery and selection
 
-1. Build an immutable camera registry from Camera2 characteristics. Keep a registry entry's
-   logical camera ID separate from its optional physical camera ID.
+1. Build a camera registry from Camera2 characteristics. Keep each entry's logical camera ID
+   separate from its optional physical camera ID.
 2. Register only entries with supported output formats and sizes; assign compact V4L2 input
-   indices after filtering so unsupported Camera2 IDs cannot leave empty input slots.
-3. For logical multi-camera devices, inspect `LOGICAL_MULTI_CAMERA` capability and
-   `getPhysicalCameraIds()`. A physical lens may only be registered if a Camera2 output can
-   be routed to that physical ID on the device/API level.
+   indices after filtering so unsupported camera IDs cannot leave empty input slots.
+3. On API 28+, inspect `LOGICAL_MULTI_CAMERA` and `getPhysicalCameraIds()`; obtain each
+   physical camera's characteristics and supported output sizes. The current branch registers
+   usable physical routes and retains the aggregate logical camera only when no physical route
+   could be registered.
 4. Resolve display labels using facing, focal length, sensor size, and physical ID. Do not
    infer that a device has an ultra-wide or telephoto lens from ID ordering.
-5. On `VIDIOC_S_INPUT`, stop the previous session, release its reader/surface, and open the
-   selected registry entry. Reject changes while streaming as required by V4L2.
-6. Keep one node as the compatibility default. Separate `/dev/videoN` nodes are a distinct
-   future architecture change and must not be claimed until per-node broker state, buffers,
-   and enumeration are implemented.
+5. Open the logical parent Camera2 ID. For a physical route, use
+   `OutputConfiguration.setPhysicalCameraId()` through a `SessionConfiguration` so frames
+   are routed from the requested physical lens rather than the logical aggregate.
+6. On `VIDIOC_S_INPUT`, tear down the previous session and select the matching logical /
+   physical route. Keep one node as the compatibility default. Separate `/dev/videoN` nodes
+   remain a distinct future architecture change requiring per-node broker state, buffers,
+   and enumeration.
 
 ## Camera controls
 
